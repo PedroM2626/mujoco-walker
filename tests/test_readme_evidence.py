@@ -47,6 +47,7 @@ RACE_50EP = os.path.join(ROOT, "benchmarks", "phase4_race_50ep.json")
 N1_ART = os.path.join(ROOT, "benchmarks", "phase4_n1_vs_50ep.json")
 PAIRED_50EP = os.path.join(ROOT, "benchmarks", "phase4_paired_50ep_seed2026.json")
 PQR_EVAL = os.path.join(ROOT, "benchmarks", "phase4_pqr_eval.json")
+IQL_SAC_EVAL = os.path.join(ROOT, "openai_walker", "final_episodes_50ep_seed2026_iql_sac.json")
 CURVE = os.path.join(ROOT, "benchmarks", "teacher_eval_curve.json")
 PAIR_BCQ_TEACHER = "BCQ - Teacher (Upper Bound)"
 
@@ -63,15 +64,17 @@ RACE_ROWS = {
     "**BC+SAC (Naive)**": "BC+SAC (Naive)",
     "**Inverse RL (GAIL)**": "GAIL",
     "**CQL+SAC**": "CQL+SAC",
+    "**IQL+SAC**": "IQL+SAC",
     "**CQL Offline**": "CQL",
     "**MaxEnt IRL**": "MaxEnt",
     "**BC+SAC (Constrained)**": "BC+SAC (Constrained)",
     "**IQL Offline**": "IQL",
     "**Inverse RL (AIRL)**": "AIRL",
 }
-# The retired table carries the same rows except Extra Trees and Deep PQR, which were never in that
-# race and so have no single-episode score in any artifact.
-N1_ROWS = {k: v for k, v in RACE_ROWS.items() if "Extra Trees" not in k and "Deep PQR" not in k}
+# The retired table carries the same rows except Extra Trees, Deep PQR and IQL+SAC, which were never in
+# that race and so have no single-episode score in any artifact.
+N1_ROWS = {k: v for k, v in RACE_ROWS.items()
+           if v not in ("Extra Trees Cloner (sklearn)", "PQR", "IQL+SAC")}
 
 MINUS = "\u2212"  # the README writes these gaps with a real minus sign
 
@@ -473,6 +476,23 @@ class TestReadmePhase4RaceCells(ReadmeGate, unittest.TestCase):
             "the PQR loss explosion")
         self.check("PQR pi_loss", [m2.group(1), m2.group(2)],
                    [hist["pi_loss"][0], hist["pi_loss"][-1]], places=6)
+        rank = 1 + sum(s["mean"] > pqr_ev["mean"] for s in self.race["models"].values())
+        m3 = self.sentence(r"placing (\d+)th of (\d+) overall", "PQR's rank")
+        self.check("PQR rank", [m3.group(1), m3.group(2)],
+                   [rank, len(self.race["models"])], places=0)
+        # Item 10: the IQL+SAC row and its paired gap to CQL+SAC, from the capture that scored both.
+        capture, = self.read_artifacts(IQL_SAC_EVAL)
+        iql_sac, cql_sac = capture["models"]["IQL+SAC"], capture["models"]["CQL+SAC"]
+        gaps = [a - b for a, b in zip(iql_sac, cql_sac)]
+        s = self.race["models"]["IQL+SAC"]
+        m4 = self.sentence(r"it scores \*\*mean ([\d.]+), std ([\d.]+), min ([\d.]+), max ([\d.]+)\*\*.*?"
+                           r"paired by episode it is \*\*([\d.]+) below\*\* and wins \*\*(\d+) of (\d+)\*\*",
+                           "the IQL+SAC item-10 evaluation")
+        self.check("IQL+SAC 50ep stats", [m4.group(i) for i in (1, 2, 3, 4)],
+                   [s["mean"], s["std"], s["min"], s["max"]], places=2)
+        self.check("IQL+SAC minus CQL+SAC", m4.group(5), -sum(gaps) / len(gaps), places=2)
+        self.check("IQL+SAC wins", [m4.group(6), m4.group(7)],
+                   [sum(g > 0 for g in gaps), len(gaps)], places=0)
         self.check("PQR q_loss start", m2.group(3), hist["q_loss"][0], places=5)
         self.check("PQR q_loss end", m2.group(4), hist["q_loss"][-1], places=2)
 
@@ -1017,14 +1037,18 @@ class TestReadmeGpuWindowCells(unittest.TestCase):
         self.assertEqual(self.cost["per_1m_steps"]["50000"]["saves"], int(m.group(3)))
 
     def test_the_driver_and_card_quoted_as_wsl_are_this_box(self):
-        """The WSL claim is that it is the *same* GPU, so its numbers must be the ones Windows sees."""
+        """The WSL claim is that it is the *same* GPU, so the card must be the one Windows sees.
+
+        The driver versions in that sentence are dated observations: an upgrade changes the machine, not
+        what was measured, so they are required to be dated rather than to equal today's driver.
+        """
         import utils.gpu_window as gw
-        m = self.find(r"\(`([\d.]+)`, `(\d+)` MiB total\)", "WSL card identity")
+        m = self.find(r"\(`(\d+)` MiB total; driver `[\d.]+` when last checked on \d{4}-\d{2}-\d{2}",
+                      "WSL card identity")
         window = gw.read_gpu_window()
         if not window:
             self.skipTest("no NVIDIA GPU visible to nvidia-smi in this checkout")
-        self.assertEqual(window["gpu"]["driver_version"], m.group(1))
-        self.assertEqual(window["gpu"]["memory_total_mib"], int(m.group(2)))
+        self.assertEqual(window["gpu"]["memory_total_mib"], int(m.group(1)))
 
 
 class TestReadmeJaxProbeCells(unittest.TestCase):
@@ -5602,9 +5626,26 @@ class TestReadmeCurriculumProvenanceCells(ReadmeGate, unittest.TestCase):
                       r"`adapt_obs_rms` pads the\s*normalizer statistics", "the widening sentence")
 
     def test_the_prose_does_not_claim_more_than_the_metadata_shows(self):
-        """The one sentence that must stay a hedge: order is proven, initialization is not."""
+        """Dates prove order only; the lineage claim rests on the normalizer count and the weights."""
         self.sentence(r"They do not establish that target was initialized \*from\* recovery",
                       "the limit-of-the-evidence sentence")
+        lin = self.art["lineage"]
+        self.assertFalse(lin["absent"], "regenerate the artifact where the checkpoints exist")
+        norm, cos = lin["normalizer"], lin["weight_cosine"]
+        layers = ("backbone.0.weight", "backbone.2.weight")
+        m = self.sentence(r"had already counted \*\*([\d,]+)\*\* samples before its own first million steps, "
+                          r"where a from-scratch run starts at (\d+)", "the normalizer-count sentence")
+        self.check("samples before the run", [int(m.group(1).replace(",", "")), m.group(2)],
+                   [norm["target_1m"]["samples_before_this_run"],
+                    norm["from_scratch_1m"]["samples_before_this_run"]], places=0)
+        m = self.sentence(r"cosine similarity \*\*([\d.]+)\*\* on the input layer \(over the 46 shared columns\) "
+                          r"and \*\*([\d.]+)\*\* on the second - while an actor trained on the same task from its "
+                          r"own random initialization sits at (-?[\d.]+) and (-?[\d.]+)\. Recovery's own 1M-step "
+                          r"actor is less similar to it \((-?[\d.]+) and (-?[\d.]+)\)", "the weight-similarity sentence")
+        self.check("weight cosines", [m.group(i) for i in range(1, 7)],
+                   [cos[f"{who} vs target_1m"][layer]
+                    for who in ("recovery_20m", "from_scratch_1m", "recovery_1m") for layer in layers],
+                   places=3)
         self.assertIn("Phase 3 now points here", self.flat,
                       "the Phase-3 correction was removed but its old ordering claim may be back")
         with open(README, encoding="utf-8") as handle:

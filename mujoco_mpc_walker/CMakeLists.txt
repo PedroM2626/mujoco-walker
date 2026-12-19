@@ -5,12 +5,13 @@ project(mujoco_mpc_walker)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# Fetch mujoco_mpc
+# Fetch mujoco_mpc, pinned to the upstream commit the June 2026 build (and the dataset.csv it wrote)
+# was compiled from. `main` would silently change the planner - or break the build - on a fresh clone.
 include(FetchContent)
 FetchContent_Declare(
   mujoco_mpc
   GIT_REPOSITORY https://github.com/google-deepmind/mujoco_mpc.git
-  GIT_TAG        main
+  GIT_TAG        ff572a21e7c2bf9fda62e1862a758da7e9a8719b  # 2025-05-27
 )
 FetchContent_MakeAvailable(mujoco_mpc)
 

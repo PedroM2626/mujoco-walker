@@ -1,5 +1,5 @@
 {
-  "protocol": "DreamerV3 build, 250k env steps, num_envs=8, seed 7, task_phase=target, reset_mode=mixed, captured CUDA update in both arms; one window, arms back to back, v9 first",
+  "protocol": "Dreamer build, 250k env steps, num_envs=8, seed 7, task_phase=target, reset_mode=mixed, captured CUDA update in both arms; one window, arms back to back, v9 first",
   "arms": {
     "v9": {
       "seconds": 783,

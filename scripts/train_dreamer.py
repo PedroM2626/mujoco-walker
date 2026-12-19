@@ -36,7 +36,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from envs.reward_shaping import TRAINING_REWARD_KWARGS
 
-# Symlog scaling functions used in DreamerV3 to stabilize targets
+# Symlog scaling, borrowed from DreamerV3 and applied to the observation targets only. The rest of
+# this trainer is the earlier Dreamer recipe: Gaussian latents, MSE reward/value losses, no KL
+# balancing, no two-hot heads, no return normalisation and no slow critic.
 def symlog(x):
     return torch.sign(x) * torch.log(torch.abs(x) + 1.0)
 
@@ -579,7 +581,7 @@ def advance_recurrent_state(model, h, z, action, next_obs, terminations, truncat
 
 
 def parse_dreamer_args():
-    parser = argparse.ArgumentParser(description="DreamerV3 Walker Ragdoll Training")
+    parser = argparse.ArgumentParser(description="Dreamer-style world-model training on the Walker Ragdoll")
     parser.add_argument("--run-id", type=str, default="walker_dreamer_1m")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--resume", action="store_true", default=False)
@@ -621,7 +623,7 @@ def parse_dreamer_args():
     add_vec_env_args(parser)
     add_device_arg(parser)
     
-    # DreamerV3 specific hyperparameters
+    # World-model specific hyperparameters
     parser.add_argument("--seq-len", type=int, default=50, help="World model sequence batch training length (L)")
     parser.add_argument("--imag-horizon", type=int, default=15, help="Imagination sequence length (H)")
     parser.add_argument("--batch-size", type=int, default=16, help="Batch size of sequences")

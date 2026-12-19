@@ -4,7 +4,7 @@ REM
 REM This file used to hardcode two absolute paths - the VS "18" BuildTools folder and
 REM C:\Program Files\CMake - and both are gone on the machine this repository lives on, which
 REM is why the MPC phase could not be rebuilt after June. vswhere ships with every Visual
-Studio installer since 2017, so ask it instead of guessing the edition.
+REM Studio installer since 2017, so ask it instead of guessing the edition.
 
 setlocal enabledelayedexpansion
 

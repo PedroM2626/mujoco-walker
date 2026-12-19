@@ -1,10 +1,9 @@
-"""Verifica o pipeline de Behavioral Cloning da Fase 2 (legado/arquivado).
+"""Verifica o pipeline de Behavioral Cloning da Fase 2.
 
 Compara um scaler recém-ajustado no dataset com o scaler salvo e mede o MSE
 do modelo no dataset de treino. Os artefatos da Fase 2
 (`mujoco_mpc_walker/build/dataset.csv`, `scaler.pkl`, `teacher_model.pt`)
-não são mais versionados; o script agora falha com mensagem acionável em vez
-de traceback com import/path hardcoded.
+não são versionados: sem eles o script sai com código 2 e explica como regerá-los.
 """
 
 import argparse
@@ -56,15 +55,16 @@ Os dois coletores C++ ja estao configurados no codigo-fonte:
   * Coletor interativo (`mujoco_mpc_walker/main.cc`, alvo `walker_mpc`): aceita as flags
     `--dataset_path=dataset.csv --transitions=15000` (sem flags, abre apenas a GUI).
 
-Como `build/walker_mpc.exe` foi compilado em junho antes das flags e `mjpc_dataset_tool`
-precisa ser linkado, regerar o CSV exige toolchain C++ (Visual Studio Build Tools + CMake,
-descobertos automaticamente via `vswhere` em `mujoco_mpc_walker/build.bat`).
+Os executaveis tambem nao sao versionados: num clone novo e preciso compila-los com toolchain
+C++ (Visual Studio Build Tools + CMake, descobertos automaticamente via `vswhere` em
+`mujoco_mpc_walker/build.bat`).
 
 Passos para reproduzir a Fase 2 C++:
   1. Instale Visual Studio Build Tools (Desktop development with C++) e CMake;
   2. Rode `mujoco_mpc_walker\\build.bat`;
-  3. Rode `mujoco_mpc_walker\\build\\Release\\mjpc_dataset_tool.exe` (headless) ou
-     `mujoco_mpc_walker\\build\\Release\\walker_mpc.exe --dataset_path=dataset.csv --transitions=15000`;
+  3. Com `build\\bin` e `build\\lib` no PATH, rode `mujoco_mpc_walker\\build\\mjpc_dataset_tool.exe`
+     (headless) ou `mujoco_mpc_walker\\build\\walker_mpc.exe --dataset_path=dataset.csv --transitions=15000`
+     (os .exe podem sair em `build\\Release`, conforme o gerador do CMake);
   4. `python openai_walker/train.py` (le `mujoco_mpc_walker/build/dataset.csv` e salva
      `scaler.pkl` e `teacher_model.pt` em `mujoco_mpc_walker/`);
   5. `python scripts/verify.py`.
@@ -73,7 +73,7 @@ Alternativas ja versionadas e reproduziveis sem compilador C++:
   * Pipeline Python Gait-MPC (`WalkerRagdoll-v0`, 49D): `python scripts/verify.py --gait-mpc`
     verifica `benchmarks/gait_bc_teacher_benchmark.json` e os checkpoints BC
     `checkpoints/bc_gait_mpc_raw/bc_student_best2.pt` e `checkpoints/bc_gait_mpc_band/bc_student_best3.pt`.
-  * Fase 4 (`Walker2d-v4`): `openai_walker/dataset_openai.csv` (100k transicoes SAC).
+  * Fase 4 (`Walker2d-v5`): `openai_walker/dataset_openai.csv` (100k transicoes SAC).
 """
 
 

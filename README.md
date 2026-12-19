@@ -24,7 +24,7 @@ Setup"; `openai_walker/` runs from inside that folder.
 | `docs/` | `lab-notes.md` (how each correction was found, with the commands) and `media/` (the GIFs and `.mp4` clips embedded here). |
 | `mujoco_mpc_walker/` | Phase 2: the C++ MuJoCo MPC walker task (`main.cc`, `walker_task.cc`/`.h`, `task_walker.xml`, `CMakeLists.txt`, `build.bat`, `Dockerfile`) and `play_mpc.py`, the viewer for the Phase-2 BC policy. `run.bat` launches the built `walker_mpc.exe`; it hard-codes `D:\mujoco-walker\...` paths, so it only runs from a checkout at that location. |
 | `openai_walker/` | Phase 4 on `Walker2d-v5`: teacher, dataset, offline, offline-to-online and IRL trainers, evaluators and results - listed script by script in the Phase 4 section. |
-| `requirements*.txt`, `Dockerfile`, `Dockerfile.mjx` | The three interpreters and two images - see "Installation & Setup". |
+| `requirements*.txt`, `Dockerfile`, `Dockerfile.mjx` | The three interpreters and two images - see "Installation & Setup". A third image, `mujoco_mpc_walker/Dockerfile`, trains only the Phase-2 cloner; it is built from the repository root and has not been built on this machine, which has no Docker. |
 | `pyproject.toml` | Metadata and `pytest`/`ruff` settings only; it is deliberately not an installable package, because the scripts resolve their paths from the repository root. |
 | `.env.example` | The trainer's environment-variable defaults; copy it to `.env` (gitignored) to override them locally. |
 
@@ -41,7 +41,12 @@ The repository is structured around several evolutionary phases of experimentati
 
 ### 🟢 Phase 1: Advanced Online RL Algorithms (Root Directory)
 We implemented highly efficient online RL paradigms to train the robot from scratch:
-- **DreamerV3 (`scripts/train_dreamer.py`):** An implementation of the World Models paradigm. The agent builds a latent hallucination of the MuJoCo physics engine to plan its walking steps internally before acting.
+- **Dreamer-style world model (`scripts/train_dreamer.py`):** The agent learns a latent model of the
+  environment and trains its actor and critic on rollouts imagined inside it; at run time the actor acts
+  directly, with no planning step. It is closer to the original Dreamer than to DreamerV3: Gaussian latents,
+  MSE reward and value losses and a KL floor, with DreamerV3's symlog applied to the observation targets
+  only (no discrete latents, KL balancing, two-hot heads, return normalisation or slow critic). Run ids and
+  artifacts that say `dreamer_v3` keep their names.
 - **REDQ (`scripts/train_redq.py`):** *Randomized Ensembled Double Q-Learning*. Uses an aggressive ensemble of 10 Q-Networks and a high Update-To-Data (UTD) ratio to achieve massive sample efficiency on the Walker.
 - **ARS (`scripts/train_ars.py`):** *Augmented Random Search*. A highly parallelized gradient-free evolutionary algorithm that searches for optimal linear policies in the parameter space.
 
@@ -468,8 +473,9 @@ run that costs ~2,000 s of GPU once and then acts for free.
 
 So the residual-learning question now has a measured target rather than a hypothesis. Search already buys
 arrival; what neither a planner with the true dynamics nor a policy with 5M steps of experience buys is
-closing ground *on its feet* - and across every cell measured here, learned or planned, nothing holds the
-standing band for two continuous seconds.
+closing ground *on its feet* - and across every cell measured up to this point, learned or planned, nothing
+holds the standing band for two continuous seconds. The gait-objective planner described further down is
+the first that does (4.06 s, with 5 of its 20 episodes at 2 s or more).
 
 **Cloning the planner fails, and it is the cloning that fails.** `scripts/collect_mpc_demos.py` recorded the
 teacher's own trajectories on seeds 101-128 - disjoint from the 11-30 every published row is scored on, so
@@ -567,7 +573,9 @@ walking the 2-5 m that separates them from it. Paying three times as much to hol
 is the one lever measured so far that moves both the arrival column and the share of ground closed on
 feet; giving the controller a simulator to search in moves arrival further still (6 of 20) and the gait
 not at all; handing that simulator's judgement to the learner as a shaping term moves arrival down and
-posture up, and leaves the gait where it was. Making the stand last longer than 1.5 s is the open problem.
+posture up, and leaves the gait where it was. None of these arms stands for longer than 1.5 s. The Gait-MPC
+teacher below does, for up to 4.06 s; getting a *learned* policy to stand that long from the task's own
+mixed resets and still arrive is the open problem.
 
 The standing rung splits the other way, and only the instrument that measures the torso can say so.
 On `scripts/bench_posture.py` at the settings the published posture table uses (50 seeded episodes, seed 11,
@@ -695,11 +703,14 @@ actor, zero-filling the three new input columns (`load_state_dict_with_expanded_
 it is not one run, and the difference is that the replay buffer and the normalizer statistics do not
 survive the switch.
 
-The in-environment curriculum that would let a single run get progressively harder is the part that
-is unused: `target_curriculum_streak` is accepted and forwarded to `EzPickle` for re-pickling but no
+The in-environment curriculum has one part that works and is off by default, and three leftovers that
+do nothing. `--target-curriculum` starts every run with targets 2.0-2.5 m away and opens the upper bound by
+0.5 m for every three successes, up to the configured range; it is what arm B above was trained with, and
+it widens the target distance without ever changing the phase. The leftovers are
+unused: `target_curriculum_streak` is accepted and forwarded to `EzPickle` for re-pickling but no
 attribute of the env ever reads it, `target_success_streak` is hard-coded to 0 in the step info dict,
 and `_target_fixed_until_curriculum` is assigned once in `__init__` and never read
-again. The only adaptivity that actually runs is target resampling - 2-5 m away, within ±0.15 rad, on
+again. With the flag off, the only adaptivity that runs is target resampling - 2-5 m away, within ±0.15 rad, on
 every reset and on every success, with `_curriculum_level` counting the successes.
 
 **That is not the same as the curriculum being absent: in this project it is manual, and the
@@ -716,13 +727,20 @@ inside `walker_target_v1` the nominal walking speed recorded in the checkpoints 
 13,629,184-step file (2026-05-17 22:29:58) and 10.0 m/s at 14,000,000 (2026-05-18 11:32:58)**: a
 night's gap, then a restart with a different task parameter. A phase, in this project, is something a
 person changes between runs or at a restart; nothing in the environment promotes it by itself.
-`python scripts/summarize_curriculum_provenance.py` rebuilds all of it, from the checkpoint metadata alone,
-into `benchmarks/curriculum_provenance.json`.
+`python scripts/summarize_curriculum_provenance.py` rebuilds all of it from the checkpoints, into
+ `benchmarks/curriculum_provenance.json`.
 
 What the dates do and do not establish is worth stating precisely. They establish order: the recovery
 files are 6.4 days older and 46-wide against 49, so they cannot have been fine-tuned from weights that
-did not exist yet. They do not establish that target was initialized *from* recovery - that would need
-a weight-level comparison the metadata cannot give. And they contradict the two-step story this README
+did not exist yet. They do not establish that target was initialized *from* recovery; the contents of the
+checkpoints say more. Target's observation normalizer had already counted **99,375,792** samples
+before its own first million steps, where a from-scratch run starts at 32, so target did not start
+from zero. And its 1M-step actor is still aligned with recovery's 20M-step one - cosine similarity
+**0.357** on the input layer (over the 46 shared columns) and **0.194** on the second - while an actor
+trained on the same task from its own random initialization sits at -0.003 and 0.029. Recovery's own 1M-step actor
+is less similar to it (0.114 and 0.050), so the link is to recovery's later weights. What stays unknown is the path between them: 99.4M
+samples is about five times recovery's 20M, so there was training in between that no surviving
+checkpoint records. The dates also contradict the two-step story this README
 used to tell in Phase 3 ("first we pre-trained `walker_target_v1`... then `walker_recovery_v1` was
 fine-tuned from it"), which is the sequence reversed; Phase 3 now points here.
 
@@ -758,7 +776,8 @@ a return does not.
 ### 🟡 Phase 2: MuJoCo MPC & Imitation Learning (Root Directory)
 Phase 2 used the official DeepMind C++ MuJoCo MPC (Model Predictive Control) planner as a teacher:
 - The MPC planner's transitions were recorded into `dataset.csv` (15,000 transitions, by the
-  collector flag below). That file was never committed, so its contents cannot be checked here.
+  collector flag below). That original file was never committed and cannot be checked; the `dataset.csv`
+  used below was regenerated on 2026-11-02 and is not versioned either.
 - **Behavioral Cloning (`openai_walker/train.py`):** a PyTorch network (`WalkerTeacherNet`) was
   supervise-cloned onto the MPC's torques from frame-stacked states, caching the planner's
   computation into a fast neural policy. It writes `teacher_model.pt` and `scaler.pkl`, which
@@ -773,15 +792,17 @@ Phase 2 used the official DeepMind C++ MuJoCo MPC (Model Predictive Control) pla
   `target_x,target_y,qpos_*,qvel_*,ctrl_*,reward,done`) behind `--dataset_path=dataset.csv --transitions=15000`
   (with no flag, `walker_mpc` opens the interactive viewer as before).
 - `mujoco_mpc_walker/generate_data.cc` (committed in `1fb8c2a`, deleted in `f95bf90`, and restored in
-   the working tree alongside its `mjpc_dataset_tool` target in `mujoco_mpc_walker/CMakeLists.txt`) is
+  `22522e4` alongside its `mjpc_dataset_tool` target in `mujoco_mpc_walker/CMakeLists.txt`) is
   the headless C++ collector that wires `mjpc::Agent` directly (`Initialize` → `Allocate` → `Reset` →
   `state.Set` → `PlanIteration` → `ActionFromPolicy`) over a `ThreadPool` to write 15,000 transitions
   without a GUI.
 - `mujoco_mpc_walker/build.bat` resolves Visual Studio Build Tools and CMake dynamically via `vswhere`.
+  `CMakeLists.txt` pins MuJoCo MPC to `ff572a2`, the upstream commit the binaries in `build/` came from;
+  a clean rebuild at that pin has not been run.
 - The headless collector binary `mujoco_mpc_walker/build/mjpc_dataset_tool.exe` (compiled and linked against MuJoCo MPC) runs directly when its companion runtime DLLs (`build/bin` and `build/lib`) are included in `PATH`. It generates 15,000 transitions into `mujoco_mpc_walker/build/dataset.csv` across 28 hardware threads.
 - Training `openai_walker/train.py --dataset mujoco_mpc_walker/build/dataset.csv --out-dir mujoco_mpc_walker` fits the 4-frame stacked `WalkerTeacherNet` and produces `scaler.pkl` and `teacher_model.pt`.
 - Default `python scripts/verify.py` verifies the Phase 2 C++ pipeline (`Scaler mean match: True`, `Scaler scale match: True`, `MSE on full dataset: ~0.0080`), exiting with code 0.
-- Complementing the C++ collector, the Python Gait-MPC teacher and BC students on the 49-D `WalkerRagdoll-v0` humanoid are verified via `python scripts/verify.py --gait-mpc` against `benchmarks/gait_bc_teacher_benchmark.json`, and Phase 4's `openai_walker/dataset_openai.csv` (100k SAC-teacher transitions on `Walker2d-v4`).
+- Complementing the C++ collector, the Python Gait-MPC teacher and BC students on the 49-D `WalkerRagdoll-v0` humanoid are verified via `python scripts/verify.py --gait-mpc` against `benchmarks/gait_bc_teacher_benchmark.json`, and Phase 4's `openai_walker/dataset_openai.csv` (100k SAC-teacher transitions on `Walker2d-v5`).
 
 ### 🟠 Phase 3: Transfer Learning, Model Merging & Mixture of Experts (Root Directory)
 How do we combine a "Walking Policy" with a "Fall Recovery Policy" without catastrophic forgetting? To achieve this, we utilized a strict **Transfer Learning Curriculum** and advanced Model Merging techniques.
@@ -798,8 +819,9 @@ To merge two different neural networks, they must share the same *Linear Mode Co
    walking agent was pre-trained first and recovery was fine-tuned from it - which the file dates
    contradict; the arithmetic below is what was actually computed, and the benchmark numbers are
    unaffected by the correction to the prose.
-3. Because the two policies share an initialisation and a geometric parameter space, algebraic
-   operations on their matrices are meaningful.
+3. The two policies belong to one lineage - target's weights descend from recovery's, on the evidence in
+   that same section - which is the precondition for arithmetic on their matrices to mean anything. It
+   does not prove they share a basin; the measured results below are what speaks to that.
 
 **Merging Techniques Evaluated:**
 - **Task Arithmetic (`scripts/merge_models.py`):** Subtracts the target-phase weights from the recovery
@@ -807,7 +829,7 @@ To merge two different neural networks, they must share the same *Linear Mode Co
   on the corrected chronology this is the *negative* of the base-to-derived displacement), then adds
   it to a policy.
 - **Weight Averaging (`scripts/merge_models.py`):** Directly interpolates the parameter matrices of the two policies ($\theta_{avg} = 0.5 \cdot \theta_{rec} + 0.5 \cdot \theta_{walk}$).
-- **Mixture of Experts / MoE Gate (`scripts/train_moe_gate.py`):** A routing network (`moe_gate.pt`) trained to dynamically switch the robot's control between the Walking Policy and the Recovery Policy based on its current pitch/velocity (e.g., if it detects a fall, it activates the recovery expert).
+- **Mixture of Experts / MoE Gate (`scripts/train_moe_gate.py`):** A routing network (`moe_gate.pt`) trained to dynamically switch the robot's control between the Walking Policy and the Recovery Policy based on its 46-dimensional observation. Its training labels come from posture: recovery when the torso is below 1.1 m or its uprightness is under 0.8, walking otherwise.
 - **Evaluation (`scripts/evaluate_merging.py` & `scripts/play.py`):** Scripts to visually inspect how well the merged/MoE models transition between walking and standing up.
 
 #### 📊 Empirical Results (Phase 3 Benchmark)
@@ -1032,6 +1054,7 @@ had backwards.
 | **BC+SAC (Naive)** | 1290.57 | 476.50 | 516.50 | 2502.59 | Unregularised: the fresh critic's gradients overwrite the cloned policy. |
 | **Inverse RL (GAIL)** | 998.07 | 0.37 | 997.31 | 998.74 | Near-zero variance - converged onto a fixed, mediocre gait; the discriminator starves the actor. |
 | **CQL+SAC** | 407.99 | 5.93 | 395.03 | 424.70 | Fine-tuning a Q-function that already collapsed on the narrow dataset. |
+| **IQL+SAC** | 388.27 | 10.33 | 367.83 | 410.81 | The same story from IQL: 100k online steps lift it off IQL's near-zero mean but leave it just under CQL+SAC. Scored later than the other rows, with CQL+SAC re-run beside it as a control. |
 | **CQL Offline** | 321.01 | 7.10 | 310.32 | 339.21 | Needs diverse, overlapping data for the Bellman backup to mean anything. |
 | **MaxEnt IRL** | 279.33 | 34.47 | 197.38 | 354.70 | Linear reward model ($r = \theta^{\top}\phi$) too weak for bipedal locomotion. |
 | **BC+SAC (Constrained)** | 146.65 | 112.59 | -1.66 | 542.12 | Hard-clipping actions to the BC policy destroyed gradient flow. |
@@ -1079,7 +1102,7 @@ What this measurement changes, stated plainly:
    (`sha256: 1A0CDA10ECA93F58A34DB5E5181C4F6DEBC28CC6B40FA5CDC458381FA22D45B7`), which scores
    **mean 2466.51, median 2205.49, std 970.27, min 1141.43, max 3924.11** over the same 50 seeded
    episodes (`evaluate_all.py --episodes 50 --seed 2026`, with the `BC` control reproducing **3529.44**
-   digit for digit) - placing 6th of 15 overall and 1st among the four IRL scripts, ahead of Decision
+   digit for digit) - placing 6th of 16 overall and 1st among the four IRL scripts, ahead of Decision
    Transformer (`1927.23`) and GAIL (`998.07`). However, inspecting the three stages explains why:
    Step 1 trains `PolicyNet` (`256x256` ReLU + `tanh` on raw 17-D states) for 10 epochs of MSE
    behavioral cloning (`pi_loss: 0.069199 -> 0.009266`); Step 2 bootstraps `QNet` against itself with
@@ -1119,14 +1142,17 @@ What this measurement changes, stated plainly:
    too: those are the teacher's numbers, and nothing in the repository logged a score for any of the
    13 offline policies before 2026-06-26.
 
-10. **IQL+SAC completed and reproduced.** In June 2026, the `IQL_SAC_FineTuning_Walker2d` run had
-    been interrupted after 653 steps without saving weights (closed as stale in `mlruns.db`), leaving
-    `iql_sac` as the sole absent model in `test_phase4_behaviour.py`. Modernizing `train_iql_sac.py`
-    (`--max-timesteps 100000 --seed 2026 --no-mlflow`) and training for the full 100k timesteps on GPU
-    produces `openai_walker/iql_sac_model.pt` (3.26 MB) and brings the Phase 4 registry to all 15/15
-    artifacts present. Evaluated over 50 seeded episodes (`seed=2026`), it achieves **mean 388.27, std
-    10.33, min 367.83, max 410.81**, rescuing the collapsed offline IQL baseline (4.44) and matching
-    `CQL+SAC` (407.99).
+10. **IQL+SAC finally has a score, and it is a low one.** The June 2026 `IQL_SAC_FineTuning_Walker2d` run
+    was killed near the end: it left 653 logged metric points, the last at step 93,863 of 100,000, and no
+    weights (it is closed as stale in `mlruns.db`). So the figures here are a first result, not a
+    reproduction of an earlier one. `train_iql_sac.py --max-timesteps 100000 --seed 2026 --no-mlflow` now
+    runs to the end and writes `openai_walker/iql_sac_model.pt`, which brings the models
+    `evaluate_all.py` knows about to 15/15 present. Over the same 50 seeded episodes it scores **mean
+    388.27, std 10.33, min 367.83, max 410.81**. That is far above offline IQL (4.44) and about a ninth of
+    BC. It does not match `CQL+SAC` either: paired by episode it is **19.72 below** and wins **5 of 50**.
+    The capture, with `CQL+SAC` scored in the same process and reproducing its published 407.99, is
+    `openai_walker/final_episodes_50ep_seed2026_iql_sac.json`
+    (`evaluate_all.py --episodes 50 --seed 2026 --models iql_sac cql_sac --tag iql_sac`).
 
 ### Historical record: one unseeded episode per model (`final_results.txt`)
 
@@ -2137,8 +2163,9 @@ alongside training, and a run that has to survive does not start until the windo
 to write, so 20 saves per 1M steps cost **0.44 s** and 139.3 MiB - while 200k was precisely the gap
 that left the death at 84,456 steps with nothing to resume from.
 
-**WSL2 does not escape this.** `wsl -d Ubuntu-24.04` reports the same card and the same driver
-(`556.29`, `8188` MiB total), so a Linux interpreter buys the CUDA-JAX path that native-Windows
+**WSL2 does not escape this.** `wsl -d Ubuntu-24.04` reports the same card and the same driver as
+Windows (`8188` MiB total; driver `617.14` when last checked on 2026-12-19, `556.29` when the runs above
+were measured), so a Linux interpreter buys the CUDA-JAX path that native-Windows
 `jaxlib` ships no wheel for - not a quieter GPU.
 
 **The dial that is not free: gradient steps per environment step.** `--utd-ratio` (REDQ,
@@ -2302,7 +2329,8 @@ live readout.*
 `stalled`, closest approach **2.584 m**, mean forward velocity **0.0383 m/s**, one fall, and an arm
 resting on the floor in **875** of its 1,000 steps. Six seconds of ten.*
 
-All eight rendered episodes are versioned under `docs/media/clips/` - **22.27 MB** of mp4, which is
+All eight rendered episodes of this comparison are versioned under `docs/media/clips/` - **22.27 MB** of
+mp4 (the folder holds 16 clips and 46.78 MB with the later ones), which is
 history rather than disk, and GitHub serves them as a download with no inline player (checked against
 its own community answers, which is why the two images above are GIFs). Each sidecar row records the
 sha256 and byte count of the file that landed there, and a test recomputes both, so a tracked clip
@@ -2389,9 +2417,10 @@ and fall back to `SyncVectorEnv` rather than failing.
 
 ## 🛠️ Technology Stack & MLOps
 
-*   **Environments:** `mujoco` native bindings & `gymnasium` (Walker2d-v5)
+*   **Environments:** `mujoco` native bindings & `gymnasium` (the custom `WalkerRagdoll-v0` in Phases 1-3, `Walker2d-v5` in Phase 4)
 *   **Algorithms:** PyTorch (IQL, CQL, BC, MoE, REDQ) & Stable-Baselines3 (SAC)
-*   **MLOps Tracking:** `mlflow` - every experiment logs its metrics and losses to `mlruns.db`.
+*   **MLOps Tracking:** `mlflow` - the PyTorch trainers log their metrics and losses to `mlruns.db`
+    (the Phase-4 teacher, dataset and Extra Trees scripts do not).
     It logs no evaluation scores, and only seven of the thirteen Phase-4 policies archived their
     weights, so a run in that database is evidence a model *trained*, not that it scored; see the
     provenance note under the Phase-4 historical table.
@@ -2480,7 +2509,8 @@ is in the mlflow-3 schema, so a 3.8 environment can run the trainers but cannot 
 
 ## 🧹 Repository size
 
-`.git` was 1.2 GB while the real history is only ~28 MB: one unreachable, never-pushed 1.15 GB
+`.git` was 1.2 GB while the real history was only ~28 MB at the time (53 MB packed on 2026-12-19, after
+the clips and demonstration files were added): one unreachable, never-pushed 1.15 GB
 blob left by a force-added `extratrees_model.pkl` that was later reset. `git prune --expire=now`
 plus `git gc --prune=now` cleared it and `git fsck` is clean - the story, with the commands that
 found it, is in [docs/lab-notes.md](docs/lab-notes.md).
@@ -2550,7 +2580,8 @@ trainer-import check on the Phase-4 one.
 
 ## 📖 Monitoring Experiments
 
-All experiments across Phase 4 (Offline RL) are fully integrated with MLFlow.
+The Phase 4 (Offline RL) trainers log to MLflow, except `train_teacher.py` (TensorBoard) and
+`train_extratrees.py`.
 To visualize the loss curves, Q-value estimations, and download the archived `.pt` weights
 (seven of the thirteen scored policies - `bc`, `iql`, `cql`, the three `bc_sac` variants and
 `cql_sac`; BCQ, GAIL, AIRL, DT, MaxEnt and the teacher are not archived):

@@ -2,8 +2,8 @@
 # Install: pip install -r requirements.txt   (needs Python 3.10+)
 #
 # Verified in .venv: Python 3.11.9, gymnasium 0.29.1, mujoco 3.2.3, torch 2.4.1+cu121,
-# numpy 1.26.4, mlflow 3.16.1 - the combination this file resolves to, and the suite that
-# passes in it (41 tests, 7 of them phase-4 only).
+# numpy 1.26.4, mlflow 3.16.1 - the combination this file resolves to, and the one the test suite
+# runs in (README, "Running the tests"; the Walker2d-v5 tests skip here).
 #
 # It is NOT installable on the Python 3.8 venv that shipped with this repository, and used to
 # claim a version it could not reach: `mlflow>=3.0` publishes no Python 3.8 distribution

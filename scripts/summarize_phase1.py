@@ -1,4 +1,4 @@
-"""Summarise the short Phase-1 (DreamerV3 / REDQ / ARS) evidence runs.
+"""Summarise the short Phase-1 (Dreamer / REDQ / ARS) evidence runs.
 
 These are deliberately labelled smoke-length: they establish that the trainers run and
 learn on the ragdoll, not benchmark numbers. Regenerates benchmarks/phase1_evidence.json

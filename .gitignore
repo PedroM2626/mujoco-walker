@@ -59,6 +59,8 @@ videos/
 *.pth
 *.pkl
 *.zip
+# run_all.bat's race capture; final_results.txt is the versioned historical record.
+openai_walker/final_results_race.txt
 # Local overrides for scripts/train_walker.py, which loads ./.env at import. Copy .env.example
 # to start one; every value in it is also the trainer's built-in default (ENV_VARS).
 .env

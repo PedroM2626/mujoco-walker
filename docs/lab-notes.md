@@ -262,8 +262,8 @@ matters.** Any checkpoint in a run directory is addressable by step number:
 `scripts/play.py --run-id <id> --checkpoint-step <step>`, `--checkpoint <path>`,
 `scripts/merge_models.py --base-ckpt/--rec-ckpt`, and
 `scripts/train_walker.py --init-from-run-id <id> --init-from-checkpoint-step <step>`
-(`resolve_checkpoint_any`, which is how the recovery run was seeded from `walker_target_v1` in the
-first place). Those eighteen were therefore valid inputs for a linear-mode-connectivity or
+(`resolve_checkpoint_any`; an earlier version of this note said recovery was seeded from
+`walker_target_v1` this way, which is backwards - target descends from recovery). Those eighteen were therefore valid inputs for a linear-mode-connectivity or
 task-vector sweep *along the recovery trajectory* - interpolate 2M against 19M, or ask when the
 recovery policy left the walking policy's basin - and that study now needs the 20M-step run repeated
 to do. Nothing published here depended on them, but they were not dead weight, and this was the more
@@ -335,7 +335,7 @@ to schedule it is before the first one finishes, while the interpretation is sti
 
 `--num-envs` is named for parallelism and reads like a pure throughput setting. In this SAC loop it is
 also the learning dose: there is one critic update per collection iteration
-(`scripts/train_walker.py:1902-1964`) and a collection iteration is `num_envs` environment steps, so the
+(`scripts/train_walker.py:2241-2298`) and a collection iteration is `num_envs` environment steps, so the
 optimisation applied to each environment step is 1/`num_envs`. The screens in the physics-preset
 section run at 8 envs and the flagship 40M run at 32 - same step budget, four times the gradient
 steps. The rates say the same thing from the other side: 1,798.4 s per 1M at 8 envs against 467.4 s
@@ -408,7 +408,7 @@ instrument settled it: not a new experiment, the same fidelity-gated replay one 
 The experiment designed to turn "advances in bursts" into walking had two arms, and the first one was
 `stillness_penalty_weight` 5 to 50 - a lever on the freeze-while-standing failure. It cost nothing to
 check before spending 7.6 GPU-hours on it, and the check killed it: `stillness_penalty` is assigned inside
-`if task_phase == "balance":` (`envs/walker_ragdoll_env.py:493-498`) and initialised to `0.0` otherwise, so
+`if task_phase == "balance":` (`envs/walker_ragdoll_env.py:537-542`) and initialised to `0.0` otherwise, so
 in the target phase its contribution to every gradient is identically zero. The arm would have been a
 duplicate of the control at a different price, and its result would have been read as "raising the
 stillness penalty does not help".
@@ -430,9 +430,7 @@ for the whole life of this repository and nothing read it, which is why the "cur
 **How to apply:** before pricing an arm, read the branch the term lives in and the phase guard around it.
 The README's "this arm was dead" sentence is now gated on the source - the cited range has to contain the
 assignment *and* the `balance` guard, and no second non-zero assignment may exist outside it - so the day
-the term goes live in target, the claim fails loudly instead of rotting quietly. Related:
-[[judge-a-result-against-the-task-s-own-success-criterion]],
-[[an-episode-mean-cannot-carry-a-verb]].
+the term goes live in target, the claim fails loudly instead of rotting quietly.
 
 ## The planner arrives and does not walk: what a simulator in the loop is actually worth
 
@@ -489,8 +487,7 @@ they do not.
 the constant-vs-ridge-vs-k-NN probe on its actions before training a student. If no regressor separates
 itself from the mean, the project is not "train a better student", it is "the teacher's decisions are not a
 function of what the student can see", and the fix belongs on the teacher's extraction or the observation,
-not on the loss. Related: [[an-episode-mean-cannot-carry-a-verb]],
-[[quantify-cost-dont-claim-impossibility]].
+not on the loss.
 
 ## A predictable value is not a trainable policy
 
@@ -524,8 +521,7 @@ route it left open - the learned value as an auxiliary signal inside an online l
 trained on planner transitions alone - was run on 2026-10-09 and did not buy arrival either; that is its
 own note below. And when a critic trains without erroring, check the shape of
 the TD target: a (batch,) reward broadcast against a (batch,1) Q produces a (batch,batch) target, which
-will minimize perfectly happily and print a plausible loss while meaning nothing. Related:
-[[probe-teacher-predictability-before-training-a-student]].
+will minimize perfectly happily and print a plausible loss while meaning nothing.
 
 ## A policy-invariant potential is not a learning-rate-preserving one
 
@@ -548,9 +544,7 @@ standing band (13.16% to 14.95%), less of it spent pointing at the goal (in-band
 claim is "this does not change the task", the theorem carries it and the scored reward must stay the
 published one - which is why the wrapper sits outside `RecordEpisodeStatistics` and the evaluator builds
 its own environment. If the claim is "this helps learning", the theorem is silent and only the paired run
-answers. Do not let the first sentence license the second. Related:
-[[fix-a-knobs-value-by-a-rule-before-the-outcome]], [[an-episode-mean-cannot-carry-a-verb]],
-[[judge-a-result-against-the-task-s-own-success-criterion]].
+answers. Do not let the first sentence license the second.
 
 ## A SAC return level does not survive a window; its arrival column does
 
@@ -570,9 +564,7 @@ the behaviour exists at all rather than by how many high-return episodes the RNG
 **How to apply:** when an arm is added, re-run its control in the same window and the same revision, and
 say which of the two quantities the claim rests on. If only the published numbers exist, the sentence has
 to be about arrivals, falls or metres closed - not about a return level. A return comparison across days
-is allowed only as context, never as the second half of a ratio. Related:
-[[two-armed-comparisons-need-their-instrument-settings-recorded]],
-[[a-timing-measured-once-is-a-claim-waiting-to-be-refuted]].
+is allowed only as context, never as the second half of a ratio.
 
 ## A borrowed speed configuration is a hypothesis about the bottleneck, not a lever
 
@@ -622,9 +614,6 @@ not a training ratio: the committed cost split puts collection at **43.1%** of a
 respectively - about 240 s off a 6,494 s arm, for a world where a fallen arm sinks through the floor. The
 gate that rejected the port was written in env-steps/s against the native ceiling, which was the right
 instrument for "should we move to MJX" and silent on "would a cheaper world have been worth staying for".
-Related: [[throughput-knobs-can-hide-the-optimiser-dose]], [[borrowed-speed-config-carries-the-other-projects-bottleneck]].
-Related: [[quantify-cost-dont-claim-impossibility]],
-[[two-armed-comparisons-need-their-instrument-settings-recorded]], [[verify-a-run-is-stale-before-rerunning-it]].
 
 ## A decorative body can be invisible for the wrong reason
 
@@ -648,8 +637,7 @@ silently - `tests/test_target_clips.py` now runs the same seed twice, moves the 
 requires identical observations and rewards for 60 steps. Second, a rendered artifact has to be checked
 *as an image*: the clip tool refuses to write a clip whose first frame has no robot-coloured pixels or no
 marker pixels, and the counts go into the committed sidecar, so "the goal is on screen" is a measurement
-and not a description. Related: [[a-human-facing-artifact-must-carry-its-own-evidence]],
-[[look-at-the-artifact-you-describe]], [[verify-panel-geometry-on-rendered-pixels]].
+and not a description.
 
 ## A borrowed model is a different question from a borrowed configuration
 
@@ -691,10 +679,7 @@ compare is even loadable in the backend you are comparing, before treating "it r
 when a hardware stack has two live versions on the machine, write the version into the artifact,
 because the same script produces different absolute numbers under each; and warm a JAX/XLA timer up
 before starting the clock - if the rate you measure barely scales with the batch size, you are timing an
-allocator rather than a simulator, and every ratio built from those cells inherits the mistake. Related:
-[[borrowed-speed-config-carries-the-other-projects-bottleneck]],
-[[two-armed-comparisons-need-their-instrument-settings-recorded]],
-[[a-timing-measured-once-is-a-claim-waiting-to-be-refuted]].
+allocator rather than a simulator, and every ratio built from those cells inherits the mistake.
 
 ## A provenance field read off the live object was the default, on both backends
 
@@ -720,7 +705,6 @@ inspecting an object that may be a proxy for it. When adding one, write the test
 value first - a test that only checks the default passes on a completely broken implementation, which is
 what had been happening. And when an option is wired into one backend, smoke the other: the first attempt
 fixed the sync path and left the parallel one - the backend every published run uses - still wrong.
-Related: [[a-checkpoints-lineage-is-part-of-what-it-proves]], [[add-a-mode-ship-a-parity-control]].
 
 ## An argmin is not imitable; the samples behind it might be
 
@@ -771,9 +755,7 @@ cannot pass for a discovery.
 **How to apply:** before spending a collection on a teacher, ask which statistic of the teacher you are
 copying and whether it is stable - a max, a mean over samples, or an argmin are three different learning
 problems, and the last one is the one behaviour cloning defaults to. The cost of the experiment is the
-planner run that already had to happen (28 episodes at 48x3), not a new one. Related:
-[[probe-teacher-predictability-before-training-a-student]],
-[[mpc-walker-residual-learning-direction]], [[algorithm-verdicts-need-multiple-budgets]].
+planner run that already had to happen (28 episodes at 48x3), not a new one.
 
 ## Route 4 (corrected): fixing the MPC teacher's gait objective and knot hold
 
@@ -874,10 +856,10 @@ speed-vs-reach trade-off (`3 of 4` upright arrivals in `gait_smooth_v08`, `1 of 
      1. **`reset_mode="upright"` (`20/20` episodes start inside the standing band, `z in [1.2, 1.4] m`):** Removing fallen resets lifts `bc_gait_raw` median return 10x (`+1,326.60 -> +13,439.65`, mean `+13,193.65`) and `bc_gait_band` median return 9.4x (`+1,341.75 -> +12,673.56`, mean `+11,980.32`), cuts `episodes_never_in_band` from `18/20` to `0/20`, and increases distance closed while standing 33x for `bc_gait_raw` (`0.09 m -> 3.01 m`, `20.1%` share) and 14x for `bc_gait_band` (`0.31 m -> 4.39 m`, `27.1%` share). However, both BC students still fall after `0.81 s` and `0.85 s` (`4.89%` and `4.72%` of steps in band, `0/20` target arrivals), whereas the 40M-step online RL curriculum policy `walker_target_v1` holds standing posture for up to `8.07 s` (`28.82%` of steps in band) and closes `12.98 m` while standing (`77.1%` share). This proves that open-loop behavioral cloning suffers from closed-loop covariate shift *inside the standing gait cycle itself*, where the MPC teacher relies on its `0.05 s` online lookahead to catch footstrike perturbations.
      2. **Hybrid Recovery-to-Gait Supervisor on `reset_mode="mixed"` (`18/20` fallen resets):** Routing out-of-band states to the 20M-step recovery expert (`checkpoints/walker_recovery_v1/sac_ckpt_20000000.pt`, 46-wide) and handing control to each 49-wide student above a posture threshold (`band`: `z > 1.0 m, upright > 0.7`; `phase3`: `z > 1.1 m, upright > 0.8`; `settled`: `z > 1.15 m, upright > 0.85`) cuts `episodes_never_in_band` from `18/20` to `8/20` across all thresholds. Under the settled handoff (`z > 1.15 m, upright > 0.85`), `rec + bc_gait_raw` spends `14.88%` of all steps in the standing band (`45.8x` pure `bc_gait_raw`'s `0.325%`, median return `+17,112.51`, `1.86 m` closed standing, `29.9%` share), and `rec + bc_gait_band` spends `12.86%` in band (`35.2x` pure `bc_gait_band`'s `0.365%`) and holds a **`2.25 s` continuous standing run** (`1/20` episodes `>= 2.0 s`). Under the Phase-3 handoff (`z > 1.1 m, upright > 0.8`), `rec + bc_gait_raw` closes `2.22 m` while standing (`26.4%` share, `max_longest_band_run_s = 1.40 s`). Yet target arrivals remain `0/20` for every supervised student arm because of boundary chattering: once the 49-D student takes a step forward and pitches below the handoff threshold, the 46-D target-blind `walker_recovery_v1` policy arrests the motion to restore vertical posture in place, creating a stand-step-recover limit cycle.
 9. **Phase-2 C++ headless collector restoration (`mujoco_mpc_walker/generate_data.cc`, `CMakeLists.txt`, `openai_walker/train.py`, `scripts/verify.py`):**
-   - Restored `mujoco_mpc_walker/generate_data.cc` from `f95bf90^` (`1fb8c2a`) and re-enabled the `mjpc_dataset_tool` target in `mujoco_mpc_walker/CMakeLists.txt` alongside `walker_mpc`. Fixed `openai_walker/train.py` so its default `--dataset` and `--out-dir` resolve to `mujoco_mpc_walker/build/dataset.csv` and `mujoco_mpc_walker/` without import-time MLflow side effects, and added `python scripts/verify.py --gait-mpc` to verify the versioned Python Gait-MPC BC pipeline (`Exit code: 0`) while keeping default `python scripts/verify.py` exiting `2` until the C++ `dataset.csv` is generated.
+   - Restored `mujoco_mpc_walker/generate_data.cc` from `f95bf90^` (`1fb8c2a`) and re-enabled the `mjpc_dataset_tool` target in `mujoco_mpc_walker/CMakeLists.txt` alongside `walker_mpc`. Fixed `openai_walker/train.py` so its default `--dataset` and `--out-dir` resolve to `mujoco_mpc_walker/build/dataset.csv` and `mujoco_mpc_walker/` without import-time MLflow side effects, and added `python scripts/verify.py --gait-mpc` to verify the versioned Python Gait-MPC BC pipeline (`Exit code: 0`) while default `python scripts/verify.py` exits `2` when the C++ `dataset.csv` is missing. It has since been generated (2026-11-02), and the default run exits `0`.
 10. **Phase-4 Deep PQR (IRL) post-mortem, bug fix, and 50-episode evaluation (`openai_walker/train_irl_pqr.py`, `benchmarks/phase4_pqr_eval.json`):**
    - The historical `Deep_PQR_IRL` run in `mlruns.db` logged 0 metrics and died before saving `openai_walker/pqr_policy.pt` because line 168 of `openai_walker/train_irl_pqr.py` called `opt_r.backward()` instead of `loss_r.backward()`, raising `AttributeError: 'Adam' object has no attribute 'backward'` on batch 1 of Step 3.
-   - Fixing `loss_r.backward()` and running `train_irl_pqr.py --seed 2026 --epochs 10 --no-mlflow` (`51.14 s`) writes `openai_walker/pqr_policy.pt` (`sha256: 1A0CDA10ECA93F58A34DB5E5181C4F6DEBC28CC6B40FA5CDC458381FA22D45B7`). Evaluated over the official 50 seeded episodes (`evaluate_all.py --episodes 50 --seed 2026` on `Walker2d-v5`, with the `BC` control reproducing `3529.44` digit for digit), `PQR` scores **`mean = 2466.51, median = 2205.49, std = 970.27, min = 1141.43, max = 3924.11`** — ranking 6th of 15 models in Phase 4 and 1st among the four IRL scripts (ahead of Decision Transformer `1927.23`, BC+SAC Naive `1290.57`, and GAIL `998.07`).
+   - Fixing `loss_r.backward()` and running `train_irl_pqr.py --seed 2026 --epochs 10 --no-mlflow` (`51.14 s`) writes `openai_walker/pqr_policy.pt` (`sha256: 1A0CDA10ECA93F58A34DB5E5181C4F6DEBC28CC6B40FA5CDC458381FA22D45B7`). Evaluated over the official 50 seeded episodes (`evaluate_all.py --episodes 50 --seed 2026` on `Walker2d-v5`, with the `BC` control reproducing `3529.44` digit for digit), `PQR` scores **`mean = 2466.51, median = 2205.49, std = 970.27, min = 1141.43, max = 3924.11`** — ranking 6th of the 16 models in the Phase 4 table and 1st among the four IRL scripts (ahead of Decision Transformer `1927.23`, BC+SAC Naive `1290.57`, and GAIL `998.07`).
    - Code and loss inspection reveals why: Step 1 trains `PolicyNet` (`256x256` ReLU + `tanh` on raw 17-D states) for 10 epochs of MSE behavioral cloning (`pi_loss: 0.069199 -> 0.009266`); Step 2 bootstraps `QNet` against itself without a discount factor or target network (`mse(Q(s, 0), 0) + mse(Q(s, a), Q(s', pi(s')))`), causing `q_loss` to explode from `0.00163` to **`207,744,105,298.71` (`2.08e11`)** over 10 epochs; and Step 3 fits `RewardNet` to that exploded `QNet` (`r_loss: 2.57e11 -> 1.85e11`) without ever updating `pi`. Thus `pqr_policy.pt` is structurally the Step-1 10-epoch MSE BC policy.
 11. **Actor + Value-Critic Warm-Start for Online SAC on the Gait-MPC Teacher (`scripts/train_offline_critic.py`, `scripts/train_walker.py`, `benchmarks/gait_sac_online_eval.json`, `benchmarks/gait_standing_and_supervisor_eval.json`):**
    - **Step B.1 (Supervised Offline Critic Pre-Training):** Fitting `SoftQNetwork` twin critics offline on the 28-episode demonstration buffer (`benchmarks/demos/mpc_gait_demos.npz`) via supervised regression onto `planner_value` (`scripts/train_offline_critic.py --mode planner_value --lr 3e-4 --epochs 60`) achieves held-out validation $R^2 = +0.469$ (`critic_student_best44.pt`, `val_td_mse = 8,180,045`), completely eliminating the TD bootstrapping divergence seen in `critic_gait_q` (`val_td_mse = 2,957 -> 150,952`). Supervised regression onto Monte Carlo returns (`--mode mc_return --lr 1e-3 --epochs 40`) reaches $R^2 = +0.0876$ (`critic_student_best19.pt`, `val_td_mse = 15,994,319`). Passing `--init-actor checkpoints/bc_gait_mpc_raw/bc_student_best2.pt` packages both the cloned actor weights and the fitted critics into a single unified checkpoint for online initialization.

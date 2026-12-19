@@ -2,7 +2,7 @@
 
 This project's curriculum is manual - a phase is something a person changes between runs or at a
 restart - and the only durable record of that is inside the checkpoints themselves. This script
-reads metadata (never weights-as-evidence: no tensor is compared or quoted) out of
+reads metadata, plus the actor weights and normalizer counts the lineage question needs, out of
 `checkpoints/walker_recovery_v1/` and `checkpoints/walker_target_v1/` and writes
 `benchmarks/curriculum_provenance.json`, so the README's claims about the order of the two runs, the
 46-to-49 observation widening and the mid-run change of nominal walking speed are gated against a
@@ -15,8 +15,10 @@ The three things this can and cannot establish, stated because the README repeat
 - file mtime and the `env_version`/actor-width stamps establish **order**: recovery's checkpoints are
   six days older and 46-wide against target's 49, so recovery cannot have been initialised from
   weights that did not exist yet.
-- they do **not** establish that target was initialised *from* recovery; that would need a
-  weight-level comparison, and nothing here makes one.
+- they do **not** establish that target was initialised *from* recovery. `lineage()` asks the
+  checkpoints' contents instead: the normalizer's sample count says whether a run started from zero
+  (a from-scratch run's count equals its own step), and per-layer cosine similarity says whether two
+  actors are related (independently initialised networks sit at ~0). Neither names the runs in between.
 - `target_forward_velocity` moving 1.2 -> 10.0 between consecutive checkpoints of one run-id
   establishes that the run was restarted with a different task parameter, not who restarted it or
   with what command line.
@@ -27,6 +29,7 @@ import json
 import os
 import re
 
+import numpy as np
 import torch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +37,18 @@ OUT = os.path.join(ROOT, "benchmarks", "curriculum_provenance.json")
 
 RUNS = ("walker_recovery_v1", "walker_target_v1")
 STEP_IN_NAME = re.compile(r"_(\d+)\.pt$")
+
+
+# An actor trained on the same 49-wide task from its own random initialisation: the "unrelated" level.
+UNRELATED = "sac_target_from_scratch_40m/sac_actor_1000000.pt"
+LINEAGE = {
+    "recovery_1m": "walker_recovery_v1/sac_ckpt_1000000.pt",
+    "recovery_20m": "walker_recovery_v1/sac_ckpt_20000000.pt",
+    "target_1m": "walker_target_v1/sac_actor_1000000.pt",
+    "from_scratch_1m": UNRELATED,
+}
+LINEAGE_PAIRS = (("recovery_20m", "target_1m"), ("recovery_1m", "target_1m"),
+                 ("from_scratch_1m", "target_1m"), ("from_scratch_1m", "recovery_20m"))
 
 
 def actor_width(state):
@@ -96,6 +111,38 @@ def inspect_run(run_id):
     }
 
 
+def lineage():
+    """Was the target run started from zero, and are its weights related to recovery's?"""
+    states = {}
+    for label, rel in LINEAGE.items():
+        path = os.path.join(ROOT, "checkpoints", *rel.split("/"))
+        if not os.path.exists(path):
+            return {"absent": True, "missing": rel}
+        states[label] = torch.load(path, map_location="cpu", weights_only=False)
+
+    normalizer = {}
+    for label, state in states.items():
+        count, step = float(state["obs_rms"].count), int(state["global_step"])
+        normalizer[label] = {"global_step": step, "samples_counted": int(round(count)),
+                             "samples_before_this_run": int(round(count)) - step}
+
+    def cosines(a, b):
+        out = {}
+        for name, left in states[a]["actor_state_dict"].items():
+            right = states[b]["actor_state_dict"].get(name)
+            if not name.endswith("weight") or left.ndim != 2 or right is None:
+                continue
+            # The input layer is 46 columns wide in one run and 49 in the other: compare the shared ones.
+            cols = min(left.shape[1], right.shape[1])
+            x = left[:, :cols].double().flatten().numpy()
+            y = right[:, :cols].double().flatten().numpy()
+            out[name] = round(float(x @ y / (np.linalg.norm(x) * np.linalg.norm(y))), 3)
+        return out
+
+    return {"absent": False, "files": LINEAGE, "normalizer": normalizer,
+            "weight_cosine": {f"{a} vs {b}": cosines(a, b) for a, b in LINEAGE_PAIRS}}
+
+
 def main():
     runs = [inspect_run(r) for r in RUNS]
     present = sorted((r for r in runs if not r["absent"]), key=lambda r: r["first_written"])
@@ -108,7 +155,8 @@ def main():
 
     payload = {
         "generated_at": datetime.datetime.now().isoformat(timespec="seconds"),
-        "source": "mtime and metadata of checkpoints/<run-id>/sac_ckpt_*.pt (no weights compared)",
+        "source": "mtime and metadata of checkpoints/<run-id>/*.pt; `lineage` also reads actor weights "
+                  "and normalizer counts",
         "runs": runs,
         "order": {
             "first": first and first["run_id"],
@@ -117,6 +165,7 @@ def main():
             "widths": {r["run_id"]: r["actor_obs_width"] for r in present},
             "env_versions": {r["run_id"]: r["env_version"] for r in present},
         },
+        "lineage": lineage(),
     }
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8") as handle:
@@ -136,6 +185,7 @@ def main():
                   f"({s['to_written']})")
     if gap_days is not None:
         print(f"order: {first['run_id']} first, {second['run_id']} {gap_days} days later")
+    print("lineage:", json.dumps(payload["lineage"], indent=2))
     print("wrote", os.path.relpath(OUT, ROOT))
 
 

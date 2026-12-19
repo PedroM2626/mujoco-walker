@@ -23,16 +23,6 @@ if errorlevel 1 exit /b %errorlevel%
 python train_extratrees.py
 if errorlevel 1 exit /b %errorlevel%
 
-REM --- IRL ---
-python train_irl_gail.py
-if errorlevel 1 exit /b %errorlevel%
-python train_irl_airl.py
-if errorlevel 1 exit /b %errorlevel%
-python train_irl_maxent.py
-if errorlevel 1 exit /b %errorlevel%
-python train_irl_pqr.py
-if errorlevel 1 exit /b %errorlevel%
-
 REM --- Offline-to-online (fine-tuning SAC) ---
 python train_bc_sac.py
 if errorlevel 1 exit /b %errorlevel%
@@ -45,5 +35,17 @@ if errorlevel 1 exit /b %errorlevel%
 python train_cql_sac.py
 if errorlevel 1 exit /b %errorlevel%
 
+REM --- IRL ---
+python train_irl_gail.py
+if errorlevel 1 exit /b %errorlevel%
+python train_irl_airl.py
+if errorlevel 1 exit /b %errorlevel%
+python train_irl_maxent.py
+if errorlevel 1 exit /b %errorlevel%
+python train_irl_pqr.py
+if errorlevel 1 exit /b %errorlevel%
+
 REM --- Corrida final (requer display; em servidor use evaluate_all.py) ---
-python play_race.py > final_results.txt
+REM NAO redirecione para final_results.txt: aquele arquivo e o registro historico de 1 episodio
+REM citado no README e em benchmarks\phase4_n1_vs_50ep.json.
+python play_race.py > final_results_race.txt

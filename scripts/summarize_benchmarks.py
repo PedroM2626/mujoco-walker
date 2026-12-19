@@ -104,12 +104,13 @@ def phase4(path=os.path.join("openai_walker", "eval_phase4_20ep.log"), seed=None
 
 
 def phase4_with_extratrees(data):
-    """Fold the Extra Trees and PQR rows into the Phase-4 table.
+    """Fold the Extra Trees, PQR and IQL+SAC rows into the Phase-4 table.
 
     It is trained by `train_extratrees.py` and scored by `eval_extratrees.py` rather than by
     `evaluate_all.py`, so it never appeared in that log - which is how a competitive model
     ended up in a footnote. The protocol matches: same environment, same seed+i per episode.
-    PQR is folded from benchmarks/phase4_pqr_eval.json under the same protocol.
+    PQR is folded from benchmarks/phase4_pqr_eval.json under the same protocol, and IQL+SAC - whose
+    weights did not exist when the full capture was taken - from its own tagged per-episode capture.
     """
     path = os.path.join(ROOT, "openai_walker", "eval_extratrees_50ep.log")
     if os.path.exists(path):
@@ -136,6 +137,20 @@ def phase4_with_extratrees(data):
                 "max": float(pqr_stats["max"]),
                 "episodes": int(pqr_stats["episodes"]),
             }
+    iql_sac_path = os.path.join(ROOT, "openai_walker", "final_episodes_50ep_seed2026_iql_sac.json")
+    if os.path.exists(iql_sac_path):
+        capture = json.load(open(iql_sac_path, encoding="utf-8"))["models"]
+        # CQL+SAC was scored in the same process as a control; if it no longer lands on the published
+        # row, the harness moved and the new row is not comparable with the rest of the table.
+        control = data["models"]["CQL+SAC"]
+        if round(float(np.mean(capture["CQL+SAC"])), 2) != control["mean"]:
+            raise SystemExit("the IQL+SAC capture's CQL+SAC control does not reproduce the table")
+        row = np.asarray(capture["IQL+SAC"], dtype=float)
+        data["models"]["IQL+SAC"] = {
+            "mean": round(float(row.mean()), 2), "std": round(float(row.std()), 2),
+            "min": round(float(row.min()), 2), "max": round(float(row.max()), 2),
+            "episodes": int(row.size),
+        }
     return data
 
 
@@ -943,7 +958,7 @@ def physics_preset_dreamer_pair(out="benchmarks/physics_presets_dreamer_pair.jso
     predicted = 1.0 / (update_share + (1.0 - update_share) / env_ratio)
     measured = DREAMER_PRESET_WALL_CLOCK["v9"]["seconds"] / DREAMER_PRESET_WALL_CLOCK["fast"]["seconds"]
     return {
-        "protocol": ("DreamerV3 build, 250k env steps, num_envs=8, seed 7, task_phase=target, "
+        "protocol": ("Dreamer build, 250k env steps, num_envs=8, seed 7, task_phase=target, "
                      "reset_mode=mixed, captured CUDA update in both arms; one window, arms back to "
                      "back, v9 first"),
         "arms": {k: dict(v, steps=250000,

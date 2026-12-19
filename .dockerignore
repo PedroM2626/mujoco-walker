@@ -1,12 +1,26 @@
 .git
-.venv
-__pycache__
+# Every local interpreter (.venv, .venv-mjx, .venv-phase4, .venv-py38-backup).
+.venv*
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.env
+.env.*
+# Local run outputs and databases.
 runs
 checkpoints
 test_checkpoints
-.env
-.env.example
-*.pyc
+videos
+**/mlruns
+**/*.db
+# Third-party models, generated XML and the C++ build tree.
+external
+.contact_worlds
+_mjx_sized_*.xml
+mujoco_mpc_walker/build
+# 2.24 GB, regenerable with train_extratrees.py.
+openai_walker/extratrees_model.pkl
+# Stray renders at the root only: docs/media is versioned and the tests hash its clips.
 *.mp4
 *.png
 *.jpg

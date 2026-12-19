@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-10-05T07:35:39",
-  "source": "mtime and metadata of checkpoints/<run-id>/sac_ckpt_*.pt (no weights compared)",
+  "generated_at": "2026-12-19T00:07:07",
+  "source": "mtime and metadata of checkpoints/<run-id>/*.pt; `lineage` also reads actor weights and normalizer counts",
   "runs": [
     {
       "run_id": "walker_recovery_v1",
@@ -893,6 +893,63 @@
     "env_versions": {
       "walker_recovery_v1": "standup_recovery_resets_v3",
       "walker_target_v1": "standup_balance_walk_curriculum_v4"
+    }
+  },
+  "lineage": {
+    "absent": false,
+    "files": {
+      "recovery_1m": "walker_recovery_v1/sac_ckpt_1000000.pt",
+      "recovery_20m": "walker_recovery_v1/sac_ckpt_20000000.pt",
+      "target_1m": "walker_target_v1/sac_actor_1000000.pt",
+      "from_scratch_1m": "sac_target_from_scratch_40m/sac_actor_1000000.pt"
+    },
+    "normalizer": {
+      "recovery_1m": {
+        "global_step": 1000000,
+        "samples_counted": 1000016,
+        "samples_before_this_run": 16
+      },
+      "recovery_20m": {
+        "global_step": 20000000,
+        "samples_counted": 20000016,
+        "samples_before_this_run": 16
+      },
+      "target_1m": {
+        "global_step": 1000000,
+        "samples_counted": 100375792,
+        "samples_before_this_run": 99375792
+      },
+      "from_scratch_1m": {
+        "global_step": 1000000,
+        "samples_counted": 1000032,
+        "samples_before_this_run": 32
+      }
+    },
+    "weight_cosine": {
+      "recovery_20m vs target_1m": {
+        "backbone.0.weight": 0.357,
+        "backbone.2.weight": 0.194,
+        "fc_mean.weight": 0.117,
+        "fc_logstd.weight": 0.076
+      },
+      "recovery_1m vs target_1m": {
+        "backbone.0.weight": 0.114,
+        "backbone.2.weight": 0.05,
+        "fc_mean.weight": -0.003,
+        "fc_logstd.weight": -0.005
+      },
+      "from_scratch_1m vs target_1m": {
+        "backbone.0.weight": -0.003,
+        "backbone.2.weight": 0.029,
+        "fc_mean.weight": 0.006,
+        "fc_logstd.weight": 0.013
+      },
+      "from_scratch_1m vs recovery_20m": {
+        "backbone.0.weight": -0.015,
+        "backbone.2.weight": 0.024,
+        "fc_mean.weight": -0.003,
+        "fc_logstd.weight": -0.009
+      }
     }
   }
 }

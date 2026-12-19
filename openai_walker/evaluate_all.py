@@ -49,6 +49,9 @@ def parse_args():
         help="Subseto: bc iql cql bc_sac_naive bc_sac_reg bc_sac_con iql_sac cql_sac gail airl bcq dt maxent pqr teacher",
     )
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--tag", default="",
+                   help="Sufixo dos relatorios; use com --models para nao sobrescrever a captura "
+                        "completa versionada do mesmo protocolo")
     return p.parse_args()
 
 
@@ -262,7 +265,8 @@ def main():
 
     # A separate file: final_results.txt is the historical single-episode record that the
     # README table was corrected against, and overwriting it would destroy that evidence.
-    report = os.path.join(HERE, f"final_results_{args.episodes}ep_seed{args.seed}.txt")
+    suffix = f"_{args.tag}" if args.tag else ""
+    report = os.path.join(HERE, f"final_results_{args.episodes}ep_seed{args.seed}{suffix}.txt")
     with open(report, "w", encoding="utf-8") as handle:
         handle.write(f"Protocol: evaluate_all.py --episodes {args.episodes} --seed {args.seed}\n")
         handle.write("Model scores are per-episode return means with spread over episodes.\n\n")
@@ -272,7 +276,7 @@ def main():
     # Per-episode returns, not just their mean: episode i uses seed+i for every model, so the
     # arrays line up episode-by-episode and can be compared as a paired sample
     # (paired_stats.py). Averages alone cannot tell "better" from "one lucky draw".
-    episodes_path = os.path.join(HERE, f"final_episodes_{args.episodes}ep_seed{args.seed}.json")
+    episodes_path = os.path.join(HERE, f"final_episodes_{args.episodes}ep_seed{args.seed}{suffix}.json")
     with open(episodes_path, "w", encoding="utf-8") as handle:
         json.dump({
             "protocol": f"evaluate_all.py --episodes {args.episodes} --seed {args.seed}",

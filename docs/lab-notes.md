@@ -869,3 +869,22 @@ speed-vs-reach trade-off (`3 of 4` upright arrivals in `gait_smooth_v08`, `1 of 
         - `sac_valcritic_upright_200k` achieves median return **`+13,408.50`**, in-band time **`7.88%`**, extends longest standing run to **`1.39 s`** (a **+72%** improvement over pure BC's `0.81 s`), and closes **`7.61 m`** while standing (**2.5x** pure BC's `3.01 m`).
      2. **Hybrid Supervisor on `reset_mode="mixed"` (`settled_z115_up085`):** When paired with the 20M-step recovery expert (`walker_recovery_v1`), `sac_valcritic_upright_100k` sustains continuous standing runs up to **`1.93 s`** with **`12.59%`** of all steps in the standing band (median return `+12,150.38`), and `sac_valcritic_upright_200k` achieves continuous runs of **`1.53 s`**, closes **`1.62 m`** while standing, and achieves **1 target reach (`1/20`)**.
      3. **`reset_mode="mixed"` (`sac_valcritic_mixed_100k` and `200k`):** Without upright initialization or an online recovery supervisor, 17–18 of 20 episodes start fallen on the floor where `--strict-band-gate` zeros locomotion rewards, leaving the actor with sparse in-band gradient signal (`mean = +1707.15` at 100k, `-1289.49` at 200k). This conclusively establishes that Actor + Value-Critic warm-start solves in-band walking stabilization, but recovery from the floor requires supervisor arbitration or curriculum training.
+
+## The velocity-command walker: what was tried, in order (2026-12-22)
+
+Results and caveats are in the README section "Walking to the target"; this is how it got there.
+
+1. **Stages.** `balance -> walk_easy -> walk` certified at 2.46M, 8.60M and 14.13M decisions (seed 7) and 3.69M,
+   7.37M and 12.90M (seed 17). Gates are 10 s episodes in v9 with the deterministic policy, 8 commands × 8 seeds.
+2. **Getting up inside the same policy failed.** `recover` (half the episodes fallen) spent 8.0M decisions.
+3. **Getting up as a separate policy failed.** Rendering `getup` showed why: it sits with its legs straight and its
+   torso upright at z = 0.50 m, which already earns most of the height and uprightness reward.
+4. **The old expert was the opposite failure.** `walker_recovery_v1` entered the band at some point in 73% of 128
+   fallen robots within 10 s and was back on the floor by the end. Its problem is staying up, which is the
+   walker's strength, so `scripts/collect_handover_states.py` records the states where it enters the band (860
+   for training, 247 held out) and the `catch` stage starts 60% of its episodes in them.
+5. **The handover rule was chosen on seeds 201-220**, where the final seed 7 pair scores 16/20. The official seeds
+   gave 9/20 and 100 fresh ones 69/100, which is why the README leads with the last two.
+6. **Memory.** Each process here keeps about 0.45 GB resident but commits about 3 GB on Windows, because of the CUDA
+   build of torch. Seven parallel evaluations next to four surveys ended in `MemoryError` with 13 GB of RAM
+   free. `--min-free-gb` now watches the commit limit as well; run evaluations one or two at a time.

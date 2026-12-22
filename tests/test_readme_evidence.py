@@ -1124,6 +1124,99 @@ class TestReadmeJaxProbeCells(unittest.TestCase):
         self.assertEqual(float(m.group(3)), self.jax["arithmetic_floor_ms"])
 
 
+class TestReadmeVelocityWalker(unittest.TestCase):
+    """The velocity-command walker section against benchmarks/velocity_walker_eval.json."""
+
+    ROWS = {"recovery expert + walker, training seed 7": "seed7",
+            "recovery expert + walker, training seed 17": "seed17",
+            "training seed 7 without the `catch` stage": "seed7_without_catch_stage"}
+
+    def setUp(self):
+        with open(README, encoding="utf-8") as handle:
+            readme = handle.read()
+        start = readme.index("#### \U0001f6b6 Walking to the target")
+        self.block = readme[start:readme.index("#### \U0001f9e9 Diffusion Policy", start)]
+        self.text = re.sub(r"\s+", " ", self.block)
+        with open(os.path.join(ROOT, "benchmarks", "velocity_walker_eval.json"), encoding="utf-8") as handle:
+            self.art = json.load(handle)
+
+    def test_every_published_cell_recounts_from_its_own_episodes(self):
+        for group in ("official_upright", "official_mixed", "fresh_mixed"):
+            for name, cell in self.art[group].items():
+                rows = cell["per_episode"]
+                self.assertEqual(len(rows), cell["episodes"], name)
+                self.assertEqual(sum(r["reached_target_upright"] for r in rows), cell["reached_upright"], name)
+                self.assertEqual(sum(r["n_falls"] for r in rows), cell["falls"], name)
+        fresh = [[r["seed"] for r in c["per_episode"]] for c in self.art["fresh_mixed"].values()]
+        self.assertTrue(all(sorted(f) == list(range(301, 401)) for f in fresh), "same 100 episodes for every arm")
+
+    def test_the_table_is_the_artifact(self):
+        for label, key in self.ROWS.items():
+            m = re.search(re.escape(f"| {label} | ") + r"(\d+)/20 \| (\d+)/100 \|", self.block)
+            self.assertIsNotNone(m, label)
+            self.assertEqual((int(m[1]), int(m[2])), (self.art["official_mixed"][key]["reached_upright"],
+                                                    self.art["fresh_mixed"][key]["reached_upright"]), label)
+        sac = self.art["fresh_mixed"]["stability60_sac_seed7_4m"]["reached_upright"]
+        self.assertIn(f"(previous best learned arm) | 4/20 | {sac}/100 |", self.block)
+        alone = self.art["official_mixed"]["seed7_no_recovery_expert"]["reached_upright"]
+        self.assertIn(f"no recovery expert | {alone}/20 |", self.block)
+
+    def test_the_prose_figures_are_the_artifact(self):
+        up, fresh, neg = self.art["official_upright"], self.art["fresh_mixed"], self.art["negatives"]
+        gates = {s: {g["stage"]: g for g in rows} for s, rows in self.art["gates"].items()}
+        for want in (f"**{up['seed7']['reached_upright']}/20** at seed 7 with {up['seed7']['falls']} falls",
+                     f"**{up['seed17']['reached_upright']}/20** at seed 17 with {up['seed17']['falls']} fall",
+                     f"up in {self.art['official_mixed']['seed7']['episodes_never_in_band']} of those 20, against "
+                     f"{fresh['seed7']['episodes_never_in_band']} of the 100",
+                     f"with {fresh['seed7']['falls']} falls against {fresh['seed17']['falls']}",
+                     f"{fresh['seed7']['episodes_never_in_band']} of seed 7's "
+                     f"{100 - fresh['seed7']['reached_upright']} failures",
+                     f"kept {self.art['catch_rate_before_catch_stage_seed7']:.0%} of held-out",
+                     f"{gates['seed7']['catch']['catch_rate']:.0%} after it "
+                     f"({gates['seed17']['catch']['catch_rate']:.0%} at seed 17)",
+                     f"{neg['recover_stage']['decisions_spent'] / 1e6:.1f}M decisions) never",
+                     f"{neg['separate_getup_policy']['decisions_spent'] / 1e6:.1f}M decisions) stood",
+                     f"used {gates['seed7']['walk']['policy_decisions'] / 1e6:.1f}M decisions of two published "
+                     f"steps each, {2 * gates['seed7']['walk']['policy_decisions'] / 1e6:.1f}M steps"):
+            self.assertIn(want, self.text)
+        self.assertEqual(neg["recover_stage"]["best_survival_any_command"], 1 / 8)
+        self.assertEqual(neg["separate_getup_policy"]["best_survival"], 0)
+
+
+class TestReadmeChunkPolicies(unittest.TestCase):
+    """The diffusion / flow-matching section against benchmarks/chunk_policy_eval.json."""
+
+    ROWS = {"regression, one step": "mse_h1", "regression, chunk of 8": "mse_h8",
+            "diffusion, chunk of 8": "diffusion_h8", "flow matching, chunk of 8": "flow_h8"}
+
+    def setUp(self):
+        with open(README, encoding="utf-8") as handle:
+            readme = handle.read()
+        start = readme.index("#### \U0001f9e9 Diffusion Policy")
+        self.block = readme[start:readme.index("### \U0001f7e1 Phase 2", start)]
+        with open(os.path.join(ROOT, "benchmarks", "chunk_policy_eval.json"), encoding="utf-8") as handle:
+            self.art = json.load(handle)
+
+    def test_every_survey_cell_is_the_artifact(self):
+        cells = {(os.path.basename(r["checkpoint"])[:-3], r["start"], r["execute"]): r["reached_upright"]
+                 for r in self.art["survey"]}
+        for label, key in self.ROWS.items():
+            for start, name in (("upright", "standing"), ("handover", "handover")):
+                row = " | ".join(str(cells.get((key, start, n), "-")) for n in (1, 2, 4, 8))
+                self.assertIn(f"| {label} | {name} | {row} |", self.block)
+
+    def test_the_official_scores_and_the_teacher(self):
+        text = re.sub(r"\s+", " ", self.block)
+        students = [self.art["students"][k] for k in self.ROWS.values()]
+        self.assertEqual({20}, {s["official_upright"]["reached_upright"] for s in students})
+        mixed = [s["official_mixed_with_recovery"]["reached_upright"] for s in students]
+        self.assertIn("they arrive in {}, {}, {} and {} of 20".format(*mixed), text)
+        self.assertIn("The teacher scores {} and {}.".format(
+            *(r["reached_upright"] for r in self.art["teacher_survey"])), text)
+        self.assertIn(f"{self.art['demos']['episodes_kept']} episodes", text)
+        self.assertIn(f"{self.art['demos']['decisions']:,} decisions", text)
+
+
 class TestReadmeLinks(unittest.TestCase):
     """Relative links in the README resolve to files in the repository.
 

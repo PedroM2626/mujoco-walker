@@ -15,8 +15,8 @@ Setup"; `openai_walker/` runs from inside that folder.
 | Path | What is in it |
 |:---|:---|
 | `walker_ragdoll.xml` | The MuJoCo model of the 17-actuator ragdoll every Phase 1-3 script loads. |
-| `envs/` | `walker_ragdoll_env.py` (the `WalkerRagdoll-v0` environment, registered with Gymnasium when the module is imported), `reward_shaping.py` (the shaping the online trainers apply, in one place), `value_potential.py` (a frozen planner-value regressor used as a shaping potential), `parallel_vector_env.py` (process-parallel vector env with `SyncVectorEnv` semantics) and `normalize_compat.py` (lets checkpoints that pickled Gymnasium's `RunningMeanStd` load across Gymnasium versions). |
-| `scripts/` | Entry points. Trainers: `train_walker.py` (`--algo sac`, `ppo` or `td3`), `train_redq.py`, `train_dreamer.py`, `train_ars.py`, `train_bc_ragdoll.py`, `train_offline_critic.py`, `train_moe_gate.py`, `merge_models.py`. Evaluation and viewers: `eval_phase1.py`, `evaluate_merging.py`, `eval_headless.py`, `play.py`, `play_race_ragdoll.py` (the Phase 1-3 multi-agent race, with a GUI). Every `bench_*.py`, `summarize_*.py`, `collect_mpc_demos.py`, `fit_planner_potential.py`, `make_target_clips.py` and `paired_stats.py` is a measurement whose command is in "Reproducing and measuring". `verify.py` checks the Phase-2 artifacts; `mock_wrappers.py` is an alias module kept only so old merged checkpoints still unpickle. |
+| `envs/` | `walker_ragdoll_env.py` (the `WalkerRagdoll-v0` environment, registered with Gymnasium when the module is imported), `reward_shaping.py` (the shaping the online trainers apply, in one place), `velocity_command.py` (the batched velocity-tracking task behind the target walker), `value_potential.py` (a frozen planner-value regressor used as a shaping potential), `parallel_vector_env.py` (process-parallel vector env with `SyncVectorEnv` semantics) and `normalize_compat.py` (lets checkpoints that pickled Gymnasium's `RunningMeanStd` load across Gymnasium versions). |
+| `scripts/` | Entry points. Trainers: `train_walker.py` (`--algo sac`, `ppo` or `td3`), `train_redq.py`, `train_dreamer.py`, `train_ars.py`, `train_bc_ragdoll.py`, `train_offline_critic.py`, `train_velocity.py`, `train_chunk_policy.py`, `train_moe_gate.py`, `merge_models.py`. Evaluation and viewers: `eval_phase1.py`, `eval_velocity.py`, `evaluate_merging.py`, `eval_headless.py`, `play.py`, `play_race_ragdoll.py` (the Phase 1-3 multi-agent race, with a GUI). Every `bench_*.py`, `summarize_*.py`, `collect_mpc_demos.py`, `collect_handover_states.py`, `fit_planner_potential.py`, `make_target_clips.py` and `paired_stats.py` is a measurement whose command is in "Reproducing and measuring". `verify.py` checks the Phase-2 artifacts; `mock_wrappers.py` is an alias module kept only so old merged checkpoints still unpickle. |
 | `utils/` | `checkpoint.py` (save, load, prune and delete runs under `checkpoints/` and `runs/`), `mlflow_uri.py` (the one tracking URI), `gpu_window.py` (measures the GPU a long run is about to start into). |
 | `tests/` | The `unittest` suite - see "Running the tests". `test_readme_evidence.py` and `test_artifacts_reproducible.py` check this README's numbers against `benchmarks/`. |
 | `benchmarks/` | Every committed measurement as JSON, one file per experiment; `benchmarks/demos/` holds the provenance sidecars of the MPC demonstration sets (the `.npz` arrays are gitignored). |
@@ -100,7 +100,8 @@ actually trained in (`python scripts/eval_phase1.py --env-commit 8d37846 ...`, w
 inside the radius and +0.006 m/s at 40M - so this is not an artefact of the env having changed
 under them. **Is a million steps enough to walk to the target? No - and no budget measured in this
 repository is, under this reward.** Forty times more training on that same run did not produce
-walking: the curve is flat from 1M to 40M. And the two Phase-1 runs that did reach 1M on env v9 say
+walking: the curve is flat from 1M to 40M. (A different recipe does walk there: see "Walking to the target:
+velocity commands first, the marker second", at the end of this phase.) And the two Phase-1 runs that did reach 1M on env v9 say
 it from the other direction - Dreamer 0 of 50 inside the radius at +0.0055 m/s, ARS 0 of 20 at
 -0.0216 m/s - while the task needs 0.2-0.5 m/s held for 250-625 of an episode's 1000 steps. Nothing
 measured here is within an order of magnitude of that floor, so the missing thing is not steps.
@@ -566,16 +567,17 @@ samples carries no action-value the registered model class can read: the planner
 as a scalar over states, not as a ranking over actions. The pre-registered decision rule spends no
 training run on this fifth null - the first one measured on the search's own numbers.
 
-So the honest answer to "does an agent walk to the target?" is: **the target is in the behaviour and the
-gait is not.** These policies head for the marker whenever they are up, arrive standing in about one
+So the honest answer to "does an agent walk to the target?" is, for every arm up to this point: **the target
+is in the behaviour and the gait is not.** (The velocity-command walker at the end of this phase is the first
+learned one that does walk there.) These policies head for the marker whenever they are up, arrive standing in about one
 episode in five at best, and get there by rising, advancing for under a second and falling again - not by
 walking the 2-5 m that separates them from it. Paying three times as much to hold a stable standing pose
 is the one lever measured so far that moves both the arrival column and the share of ground closed on
 feet; giving the controller a simulator to search in moves arrival further still (6 of 20) and the gait
 not at all; handing that simulator's judgement to the learner as a shaping term moves arrival down and
 posture up, and leaves the gait where it was. None of these arms stands for longer than 1.5 s. The Gait-MPC
-teacher below does, for up to 4.06 s; getting a *learned* policy to stand that long from the task's own
-mixed resets and still arrive is the open problem.
+teacher below does, for up to 4.06 s, and the velocity-command walker at the end of this phase does for whole
+10 s episodes; what stays open is getting off the floor in every episode of the task's own mixed resets.
 
 The standing rung splits the other way, and only the instrument that measures the torso can say so.
 On `scripts/bench_posture.py` at the settings the published posture table uses (50 seeded episodes, seed 11,
@@ -772,6 +774,90 @@ evidence checkpoint (recorded observation width, matching `obs_rms`, actions ins
 and a new **displacement** assertion - under 0.5 m of travel in 300 steps for both the REDQ evidence
 actor and commanding zero - because displacement means the same thing in every reward revision while
 a return does not.
+
+#### 🚶 Walking to the target: velocity commands first, the marker second
+
+**A learned controller now walks to the marker.** It is a hybrid of two policies, it is trained at two seeds,
+and what still stops it is getting off the floor. Every earlier target arm learned "go to the marker"
+directly. This one follows the recipe of the author's
+[boxer-rl](https://github.com/PedroM2626/boxer-rl/blob/edfef68979c43c45fa8960f52fde4c3b0f879a8a/docs/curriculum.md):
+learn to track a commanded velocity in stages, leave a stage only after a physical gate passes twice in a
+row, and turn "where the marker is" into a velocity command with a few lines of navigation. The walker
+never sees a marker in training. `envs/velocity_command.py` holds the environment and
+`scripts/train_velocity.py` the PPO trainer; figures below are from `benchmarks/velocity_walker_eval.json`.
+
+| Arrivals standing, published v9 physics | official seeds 11-30 | 100 fresh episodes, seeds 301-400 |
+|:---|---:|---:|
+| recovery expert + walker, training seed 7 | 9/20 | 69/100 |
+| recovery expert + walker, training seed 17 | 10/20 | 53/100 |
+| training seed 7 without the `catch` stage | 5/20 | 30/100 |
+| training seed 7, no recovery expert | 2/20 | not measured |
+| stability-60 SAC, 4M (previous best learned arm) | 4/20 | 4/100 |
+| CEM planner, 48 × 3 (previous best overall) | 6/20 | not measured |
+
+Started on its feet (`reset_mode="upright"`, seeds 11-30) the walker arrives in **20/20** at seed 7 with 0 falls
+and in **19/20** at seed 17 with 1 fall. The rows above use the published `mixed` resets, where 18 of the 20
+official episodes begin off their feet; there `walker_recovery_v1` drives the body until it enters the standing
+band (`z > 1.0 m`, `upright > 0.7`) and the walker takes over.
+
+- **The fresh episodes are the better estimate.** Twenty episodes are few, and the official ones are the harder draw:
+  the recovery expert never stands the body up in 8 of those 20, against 25 of the 100 fresh ones.
+- **Training seeds differ.** On the same 100 episodes seed 7 arrives in 69 and seed 17 in 53, with 12 falls
+  against 24. Two seeds show the direction, not the spread.
+- **The bottleneck is the recovery expert.** Both seeds lose the same 25 fresh episodes to a body that never
+  reaches the band. That is 25 of seed 7's 31 failures.
+- **The `catch` stage is what makes the pair work.** The expert throws the body upright faster than a walker
+  trained from quiet stands can absorb: the walker kept 47% of held-out handover states on their feet for 5 s
+  before that stage and 90% after it (91% at seed 17).
+
+**What failed on the way.** Continuing the walker's own training from fallen starts (`recover`, 8.0M decisions)
+never survived a gate: at best 1 episode in 8 of any command. A separate get-up policy trained from scratch
+(`getup`, 5.3M decisions) stood up in none of its gate episodes; it settled into sitting with its legs straight.
+
+**What this does not show.** The recipe is not isolated. This arm also differs from the SAC arms in its
+observation, in commanding joint targets through a PD law instead of raw torques, in a gait clock, a mirror
+loss, and in experience: the seed 7 walker used 14.1M decisions of two published steps each, 28.3M steps,
+against the SAC arms' 5M. `walker_target_v1` had 40M steps and does not walk, so volume alone is not the
+explanation, but which of the other differences matters was not measured. Training used the `euler` physics
+preset; every gate and every number here is the published v9 world. The official seeds were also scored once
+for the seed 7 walker before the `catch` stage existed, under a stricter handover rule (7/20); the handover rule
+in the table was chosen on seeds 201-220, and the fresh episodes were scored only after everything was fixed.
+
+#### 🧩 Diffusion Policy and Flow Matching with action chunks, on this walker's demonstrations
+
+**They match the teacher when they replan every step, and so does plain regression.** The earlier clones of the
+planner reached no target, so `scripts/train_chunk_policy.py` records the walker above instead: 365 episodes of
+10 s without a fall (182,500 decisions, seed 7 teacher), half of them with the executed action perturbed and
+the teacher's own action kept as the label. Students see the body and where the marker is, not the velocity
+command the teacher receives. They predict joint targets for the next 8 decisions of 0.02 s, except the
+one-step row. All four share the dataset, the hidden sizes and 20,000 updates
+(`benchmarks/chunk_policy_eval.json`).
+
+Robots out of 128 that reach a marker standing, by how many predicted actions are played before replanning:
+
+| Student | start | 1 | 2 | 4 | 8 |
+|:---|:---|---:|---:|---:|---:|
+| regression, one step | standing | 128 | - | - | - |
+| regression, chunk of 8 | standing | 127 | 128 | 128 | 123 |
+| diffusion, chunk of 8 | standing | 128 | 128 | 126 | 123 |
+| flow matching, chunk of 8 | standing | 128 | 125 | 124 | 100 |
+| regression, one step | handover | 110 | - | - | - |
+| regression, chunk of 8 | handover | 107 | 111 | 106 | 84 |
+| diffusion, chunk of 8 | handover | 110 | 102 | 95 | 74 |
+| flow matching, chunk of 8 | handover | 109 | 98 | 78 | 26 |
+
+The teacher scores 128 and 111. "Handover" starts are held-out states in which the recovery expert has just
+brought the body up. On the official 20 episodes, replanning every step, all four arrive in 20/20 from
+standing resets; on the `mixed` resets, with the recovery expert, they arrive in 9, 9, 9 and 8 of 20 in table
+order, against the teacher's 9.
+
+- **Replanning beats commitment here.** Every chunked student is worst when it plays all 8 actions (0.16 s) open
+  loop, and flow matching loses the most.
+- **No advantage for the generative heads was found.** A plausible reason, not tested, is that one deterministic
+  teacher leaves little multimodality for them to model. Demonstrations from several different controllers
+  would be the fairer test of what they are for.
+- **One training seed per student.** Differences of a few robots are noise; the drop at 8 actions is not small.
+- **Only the walking is cloned.** Getting up is still `walker_recovery_v1`.
 
 ### 🟡 Phase 2: MuJoCo MPC & Imitation Learning (Root Directory)
 Phase 2 used the official DeepMind C++ MuJoCo MPC (Model Predictive Control) planner as a teacher:
@@ -2532,9 +2618,10 @@ Three facts to keep in mind:
 The suite is plain `unittest` (no pytest required) and covers the environment contract, the
 golden reward rollouts, the parallel/serial vector-env parity, checkpointing, the race
 harness, the contact worlds and MJX pairs, physics presets, reward and value shaping, the
-BC/critic/Gait-MPC students and teacher, the target clips, and the README's own numbers against
-`benchmarks/` (`tests/test_readme_evidence.py`) — **486 tests, 977 s in this window** (`Ran 486 tests in 977.305s ... OK
-(skipped=7)` under `.venv`, on a machine shared with other projects' CPU-heavy jobs). Windows of this suite have measured 176.3 s at 102 tests, 269.995 s
+BC/critic/Gait-MPC students and teacher, the velocity-command walker and its chunk students, the target clips, and the README's own numbers against
+`benchmarks/` (`tests/test_readme_evidence.py`) — **499 tests**, last run on 2026-12-22 as two halves in parallel under `.venv`
+(93 tests in 657.568 s with 7 skips, and 406 in 220.381 s, all passing). The last single-process window was 977.305 s at 486 tests, on a machine shared with other
+projects' CPU-heavy jobs. Windows of this suite have measured 176.3 s at 102 tests, 269.995 s
 at 121, 261.1 s at 127, 329.964 s at 128, 319.168 s at 130, 184.716 s, 203.108 s and 306.976 s at
 140, 144.678 s at 147, 230.268 s at 157, 171.016 s and 170.304 s at 194, and 174.008 s,
 170.391 s, 175.036 s, 168.775 s, 168.986 s and 166.606 s at 201/205/210, 169.919 s at 214,
@@ -2562,8 +2649,8 @@ python -m unittest discover -s tests -t .
 
 All seven skips are `tests/test_phase4_behaviour`, which needs `Walker2d-v5` and cannot get it on
 gymnasium 0.29; nothing else skips here (torch in `.venv` is a cu121 build and the device answers,
-so the CUDA graph-capture test runs). The same command also works under `.venv-phase4`: all 23
-test modules import there, discovery collects 480 of the 486 tests, and all of them pass with one
+so the CUDA graph-capture test runs). The same command also works under `.venv-phase4`: at the 486-test suite all 23
+test modules imported there, discovery collected 480 of the 486 tests, and all of them passed with one
 skip (198.478 s at 474 on 2026-11-01, 474.155 s at 480 on 2026-11-02), once
 `requirements-phase4.txt` brings `imageio-ffmpeg` for the clip render tests. The training tests
 write under the repository's own `checkpoints/` and `runs/`, so their run ids carry the process id -
@@ -2616,7 +2703,7 @@ that they ran - see Phase 4, item 6. How each of those states was found, with th
 ## 🔬 Reproducing and measuring
 
 ```bash
-python -m unittest discover -s tests -t .   # 486 tests in .venv, 977 s under load; see "Running the tests"
+python -m unittest discover -s tests -t .   # 499 tests in .venv; see "Running the tests"
 python scripts/bench_env.py --seconds 4             # env throughput, physics vs Python split
 python scripts/bench_mjx.py --sizes 32,128          # MJX/JAX batched stepping
 python scripts/bench_mjx_pairs.py --verify          # is an explicit-<pair> world the same MDP? (MuJoCo-C)
@@ -2648,6 +2735,19 @@ python scripts/bench_g1_cost.py --native --out benchmarks/g1_native_cost.json
                                           # build_mjx and warms up before it starts the clock, which is
                                           # what a 28.5x understatement bought
 python scripts/verify.py                            # Phase-2 artifact check (dataset.csv, scaler.pkl, teacher_model.pt)
+python scripts/train_velocity.py --run-id velwalk_v1 --physics-preset euler --gate-every 60 --total-steps 60000000
+                                          # balance -> walk_easy -> walk, each gated twice in v9; CPU only,
+                                          # ~0.45 GB resident but ~3 GB committed per process on Windows
+python scripts/collect_handover_states.py --out checkpoints/handover/train.npz --seed 50000
+python scripts/collect_handover_states.py --out checkpoints/handover/test.npz --seed 90000 --steps 1000
+python scripts/train_velocity.py --run-id velcatch_v1 --start-stage catch --stop-after catch --lr 1e-4 \
+  --init-from checkpoints/velwalk_v1/walk.pt --bank checkpoints/handover/train.npz \
+  --bank-test checkpoints/handover/test.npz --physics-preset euler --total-steps 34000000
+python scripts/eval_velocity.py --checkpoint checkpoints/velcatch_v1/catch.pt   # the official 20 episodes
+python scripts/train_chunk_policy.py collect --teacher checkpoints/velcatch_v1/catch.pt --out checkpoints/chunk/demos.npz
+python scripts/train_chunk_policy.py train --demos checkpoints/chunk/demos.npz --head flow --out checkpoints/chunk/flow_h8.pt
+                                          # --head mse | diffusion | flow; --horizon 1 for the one-step row
+python scripts/train_chunk_policy.py survey --checkpoint checkpoints/chunk/flow_h8.pt --execute 1 2 4 8
 python scripts/bench_device.py                        # SAC update cost, CPU vs CUDA
 python scripts/bench_dreamer_update.py --mode scaling # per-loop-step cost, eager vs captured, 3 batch points
 python scripts/bench_dreamer_update.py --mode loop-split  # one iteration, segment by segment, one window

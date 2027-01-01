@@ -198,18 +198,34 @@ class VelocityCommandVecEnv:
             floor = "fixed" if self.rng.random() < 25 / 85 else "fallen"
             self.source._reset_mode = floor if down else "upright"
             self.source.reset_model()
-            d = self.data[i]
-            mujoco.mj_resetData(self.model, d)
-            d.qpos[:], d.qvel[:] = self.source.data.qpos, self.source.data.qvel
+            qpos, qvel = self.source.data.qpos, self.source.data.qvel
             if self.stage == "catch" and self.rng.random() < CATCH_SHARE:
                 state = self.bank[self.rng.integers(len(self.bank))]
-                d.qpos[:], d.qvel[:] = state[:self.model.nq], state[self.model.nq:]
-            mujoco.mj_forward(self.model, d)
-            self._read(i)
+                qpos, qvel = state[:self.model.nq], state[self.model.nq:]
+            self._place(i, qpos, qvel)
         self.t[ids] = 0
         self.ctl.reset(ids, self.rng.choice([0.0, 0.5], len(ids)))
         self.sample_command(ids)
         return self.observe()
+
+    def _place(self, i, qpos, qvel):
+        d = self.data[i]
+        mujoco.mj_resetData(self.model, d)
+        d.qpos[:], d.qvel[:] = qpos, qvel
+        mujoco.mj_forward(self.model, d)
+        self._read(i)
+
+    def _push(self, i, dv):
+        self.data[i].qvel[:2] += dv
+        self.qvel[i] = self.data[i].qvel
+
+    def _simulate(self, action):
+        effort = 0.0
+        for _ in range(HOLD):
+            ctrl = self.ctl.torque(action, self.qpos, self.qvel)
+            effort = effort + np.square(ctrl).sum(1) / HOLD
+            list(self.pool.map(lambda c: self._work(c, ctrl), self.chunks))
+        return effort
 
     def _read(self, i):
         d = self.data[i]
@@ -227,11 +243,7 @@ class VelocityCommandVecEnv:
 
     def step(self, action):
         prev, foot_before = self.ctl.prev, self.foot.copy()
-        effort = 0.0
-        for _ in range(HOLD):
-            ctrl = self.ctl.torque(action, self.qpos, self.qvel)
-            effort = effort + np.square(ctrl).sum(1) / HOLD
-            list(self.pool.map(lambda c: self._work(c, ctrl), self.chunks))
+        effort = self._simulate(action)
         self.ctl.advance(action)
         self.t += 1
 
@@ -287,8 +299,7 @@ class VelocityCommandVecEnv:
             self.sample_command(due)
             if self.push and self.stage != "balance":
                 for i in due[self.rng.random(len(due)) < 0.5]:
-                    self.data[i].qvel[:2] += self.rng.uniform(-0.4, 0.4, 2)
-                    self.qvel[i] = self.data[i].qvel
+                    self._push(i, self.rng.uniform(-0.4, 0.4, 2))
         obs = np.nan_to_num(self.observe())
         info["final_obs"] = obs
         if done.any():

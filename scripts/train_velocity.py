@@ -200,6 +200,8 @@ def main():
     p.add_argument("--catch-gate", type=float, default=0.85)
     p.add_argument("--num-envs", type=int, default=256)
     p.add_argument("--threads", type=int, default=8)
+    p.add_argument("--physics-workers", type=int, default=0,
+                   help="Step physics in this many processes instead of --threads threads (same bits, no GIL)")
     p.add_argument("--torch-threads", type=int, default=4)
     p.add_argument("--rollout", type=int, default=40)
     p.add_argument("--epochs", type=int, default=4)
@@ -237,7 +239,12 @@ def main():
         p.error("the catch stage needs --bank and --bank-test")
     bank = np.load(a.bank)["states"] if a.bank else None
     held_out = np.load(a.bank_test)["states"] if a.bank_test else None
-    env = VelocityCommandVecEnv(a.num_envs, a.threads, stage, a.seed, a.physics_preset, bank=bank)
+    if a.physics_workers:
+        from envs.velocity_command_mp import ProcessVelocityVecEnv
+        env = ProcessVelocityVecEnv(a.num_envs, a.physics_workers, stage, seed=a.seed,
+                                    physics_preset=a.physics_preset, bank=bank)
+    else:
+        env = VelocityCommandVecEnv(a.num_envs, a.threads, stage, a.seed, a.physics_preset, bank=bank)
     obs = env.reset()
     env.t[:] = env.rng.integers(0, env.episode_steps // 2, env.n)   # desynchronise the timeouts
     env.next_command += env.t
